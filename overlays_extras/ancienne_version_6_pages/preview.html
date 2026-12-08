@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JustStream — Aperçu des overlays</title>
+<style>
+  @font-face { font-family: "JS Condensed"; font-weight: 600;
+    src: url("assets/fonts/barlow-condensed-latin-600-normal.woff2") format("woff2"); }
+  @font-face { font-family: "JS Condensed"; font-weight: 800;
+    src: url("assets/fonts/barlow-condensed-latin-800-normal.woff2") format("woff2"); }
+  :root { --bg: #0b0f19; --panel: #101827; --line: #1f2a44; --text: #e5e9f2; --muted: #8b95a9;
+          --blue: #08278B; --accent: #2f6bff; --red: #DC2626; --ok: #22c55e; --warn: #f59e0b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  .app { display: grid; grid-template-columns: minmax(0, 1fr) 380px; height: 100%; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px;
+    padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font: 800 26px/1 "JS Condensed", sans-serif; letter-spacing: .5px; text-transform: uppercase; }
+  header h1 b { background: var(--blue); padding: 2px 8px 0; } header h1 i { font-style: normal; background: var(--red); padding: 2px 8px 0; }
+  header .sub { color: var(--muted); }
+  .app { grid-template-rows: auto minmax(0, 1fr); }
+  main { padding: 18px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+  .stage-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000;
+    border: 1px solid var(--line); overflow: hidden; }
+  .stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+  .stage .bg { position: absolute; inset: 0; background-size: cover; background-position: center; }
+  .bg[data-bg="image"] { background-image: url("assets/fond-test.jpg"); }
+  .bg[data-bg="gris"] { background: #6b7280; }
+  .bg[data-bg="noir"] { background: #000; }
+  .bg[data-bg="vert"] { background: #00b140; }
+  .bg[data-bg="damier"] { background-color: #d1d5db;
+    background-image: linear-gradient(45deg, #9ca3af 25%, transparent 25%, transparent 75%, #9ca3af 75%),
+                      linear-gradient(45deg, #9ca3af 25%, transparent 25%, transparent 75%, #9ca3af 75%);
+    background-size: 64px 64px; background-position: 0 0, 32px 32px; }
+  .stage iframe { position: absolute; inset: 0; width: 1920px; height: 1080px; border: 0;
+    background: transparent; pointer-events: none; }
+  .stage iframe.off { visibility: hidden; }
+  .note { color: var(--muted); font-size: 13px; }
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 14px 16px 30px; }
+  aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);
+    margin: 18px 0 8px; font-weight: 700; }
+  aside h2:first-child { margin-top: 2px; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { flex: 1; padding: 8px; border: 0; background: transparent; color: var(--muted); cursor: pointer; font: inherit; }
+  .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+  label.row { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
+  .field { display: block; margin: 6px 0 10px; }
+  .field span { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+  input[type=text], select { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line);
+    background: #0b1220; color: var(--text); font: inherit; }
+  input[type=text]:focus, select:focus { outline: none; border-color: var(--accent); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  .btn { padding: 7px 12px; border-radius: 7px; border: 1px solid var(--line); background: #17213a;
+    color: var(--text); cursor: pointer; font: inherit; }
+  .btn:hover { border-color: var(--accent); }
+  .status { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
+    background: #0b1220; border: 1px solid var(--line); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .status[data-s="ok"] .dot { background: var(--ok); }
+  .status[data-s="error"] .dot { background: var(--red); }
+  .status[data-s="demo"] .dot { background: var(--warn); }
+  table.kv { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+  table.kv td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.kv td:first-child { color: var(--muted); width: 34%; }
+  .src { color: var(--muted); font-size: 11px; margin-left: 4px; }
+  .src.fallback, .src.inferred { color: var(--warn); }
+  ul.warn { margin: 6px 0 0; padding-left: 18px; color: var(--warn); font-size: 12px; }
+  .urls { font-size: 12px; }
+  .urls div { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+  .urls code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    background: #0b1220; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  .hidden { display: none !important; }
+  @media (max-width: 1000px) { .app { grid-template-columns: 1fr; } aside { border-left: 0; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1><b>Just</b><i>Stream</i></h1>
+    <div class="sub">Aperçu des overlays — 1920 × 1080</div>
+  </header>
+
+  <main>
+    <div class="stage-wrap" id="stageWrap">
+      <div class="stage" id="stage">
+        <div class="bg" id="bg" data-bg="image"></div>
+        <!-- Les iframes des overlays sont ajoutées par js/preview.js -->
+      </div>
+    </div>
+    <div class="note">
+      Le fond n'appartient pas aux overlays : dans OBS, leur fond est transparent.
+      En mode démonstration, aucune requête n'est envoyée au serveur et aucune donnée réelle n'est lue ni modifiée.
+    </div>
+  </main>
+
+  <aside>
+    <h2>Mode</h2>
+    <div class="seg" id="mode">
+      <button type="button" data-mode="demo" class="on">Démonstration</button>
+      <button type="button" data-mode="live">Données réelles</button>
+    </div>
+    <div class="status" id="status" data-s="demo" style="margin-top:10px">
+      <span class="dot"></span><span id="statusText">Mode démonstration</span>
+    </div>
+
+    <div id="demoPanel">
+      <h2>Données de démonstration</h2>
+      <label class="field"><span>Intervenant</span><input type="text" id="d-name" maxlength="80" value="Momo"></label>
+      <label class="field"><span>Fonction (2ᵉ ligne, facultative)</span><input type="text" id="d-role" maxlength="80" value=""></label>
+      <label class="field"><span>Sujet</span><input type="text" id="d-sujet" maxlength="160" value="Présentation de JustStream"></label>
+      <label class="field"><span>Légende du média</span><input type="text" id="d-legend" maxlength="160" value="Bouton du Stream Deck"></label>
+      <div class="grid2">
+        <label class="row"><input type="checkbox" id="d-media" checked> Média sélectionné</label>
+        <label class="field" style="margin:0"><span>Thème</span>
+          <select id="d-theme"><option value="red">red</option><option value="blue">blue</option><option value="">(aucun)</option></select>
+        </label>
+      </div>
+    </div>
+
+    <div id="livePanel" class="hidden">
+      <h2>Données réelles (lecture seule)</h2>
+      <label class="field"><span>Adresse de l'API overlay</span><input type="text" id="apiUrl"></label>
+      <button type="button" class="btn" id="apiApply">Appliquer</button>
+      <table class="kv" id="liveTable"></table>
+      <ul class="warn" id="liveWarn"></ul>
+    </div>
+
+    <h2>Overlays affichés</h2>
+    <div class="grid2" id="toggles"></div>
+    <div style="margin-top:6px"><button type="button" class="btn" id="replay">Rejouer les entrées</button></div>
+
+    <h2>Fond de l'aperçu</h2>
+    <select id="bgSel">
+      <option value="image">Image de test</option>
+      <option value="gris">Gris neutre</option>
+      <option value="damier">Damier (transparence)</option>
+      <option value="noir">Noir</option>
+      <option value="vert">Vert</option>
+    </select>
+
+    <h2>Adresses pour OBS</h2>
+    <div class="urls" id="urls"></div>
+    <div class="note" id="urlNote"></div>
+  </aside>
+</div>
+<script src="config/config.js"></script>
+<script src="js/overlay-core.js"></script>
+<script src="js/preview.js"></script>
+</body>
+</html>

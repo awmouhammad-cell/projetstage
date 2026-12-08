@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JustStream — Aperçu des overlays</title>
+<style>
+  :root { --bg: #0b0f19; --panel: #101827; --line: #1f2a44; --text: #e5e9f2; --muted: #8b95a9;
+          --blue: #08278B; --accent: #2f6bff; --red: #DC2626; --ok: #22c55e; --warn: #f59e0b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  .app { display: grid; grid-template-columns: minmax(0, 1fr) 380px; height: 100%; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px;
+    padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font: 800 26px/1 "Bahnschrift SemiCondensed", "Arial Narrow", sans-serif; letter-spacing: .5px; text-transform: uppercase; }
+  header h1 b { background: var(--blue); padding: 2px 8px 0; } header h1 i { font-style: normal; background: var(--red); padding: 2px 8px 0; }
+  header .sub { color: var(--muted); }
+  .app { grid-template-rows: auto minmax(0, 1fr); }
+  main { padding: 18px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+  .stage-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000;
+    border: 1px solid var(--line); overflow: hidden; }
+  .stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+  .stage .bg { position: absolute; inset: 0; background-size: cover; background-position: center; }
+  .bg[data-bg="image"] { background: radial-gradient(ellipse at 45% 35%, #50607f 0%, #27324b 50%, #111827 100%); }
+  .bg[data-bg="gris"] { background: #6b7280; }
+  .bg[data-bg="noir"] { background: #000; }
+  .bg[data-bg="vert"] { background: #00b140; }
+  .bg[data-bg="damier"] { background-color: #d1d5db;
+    background-image: linear-gradient(45deg, #9ca3af 25%, transparent 25%, transparent 75%, #9ca3af 75%),
+                      linear-gradient(45deg, #9ca3af 25%, transparent 25%, transparent 75%, #9ca3af 75%);
+    background-size: 64px 64px; background-position: 0 0, 32px 32px; }
+  .stage iframe { position: absolute; inset: 0; width: 1920px; height: 1080px; border: 0;
+    background: transparent; pointer-events: none; }
+  .stage iframe.off { visibility: hidden; }
+  .note { color: var(--muted); font-size: 13px; }
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 14px 16px 30px; }
+  aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);
+    margin: 18px 0 8px; font-weight: 700; }
+  aside h2:first-child { margin-top: 2px; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { flex: 1; padding: 8px; border: 0; background: transparent; color: var(--muted); cursor: pointer; font: inherit; }
+  .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+  label.row { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
+  .field { display: block; margin: 6px 0 10px; }
+  .field span { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+  input[type=text], select { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line);
+    background: #0b1220; color: var(--text); font: inherit; }
+  input[type=text]:focus, select:focus { outline: none; border-color: var(--accent); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  .btn { padding: 7px 12px; border-radius: 7px; border: 1px solid var(--line); background: #17213a;
+    color: var(--text); cursor: pointer; font: inherit; }
+  .btn:hover { border-color: var(--accent); }
+  .status { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
+    background: #0b1220; border: 1px solid var(--line); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .status[data-s="ok"] .dot { background: var(--ok); }
+  .status[data-s="error"] .dot { background: var(--red); }
+  .status[data-s="demo"] .dot { background: var(--warn); }
+  table.kv { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+  table.kv td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.kv td:first-child { color: var(--muted); width: 34%; }
+  .src { color: var(--muted); font-size: 11px; margin-left: 4px; }
+  .src.fallback, .src.inferred { color: var(--warn); }
+  ul.warn { margin: 6px 0 0; padding-left: 18px; color: var(--warn); font-size: 12px; }
+  .urls { font-size: 12px; }
+  .urls div { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+  .urls code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    background: #0b1220; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  .hidden { display: none !important; }
+  @media (max-width: 1000px) { .app { grid-template-columns: 1fr; } aside { border-left: 0; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1><b>Just</b><i>Stream</i></h1>
+    <div class="sub">Aperçu des overlays — 1920 × 1080</div>
+  </header>
+
+  <main>
+    <div class="stage-wrap" id="stageWrap">
+      <div class="stage" id="stage">
+        <div class="bg" id="bg" data-bg="image"></div>
+        <!-- Les iframes des overlays sont ajoutées par le script en bas de page -->
+      </div>
+    </div>
+    <div class="note">
+      Le fond n'appartient pas aux overlays : dans OBS, leur fond est transparent.
+      En mode démonstration, aucune requête n'est envoyée au serveur et aucune donnée réelle n'est lue ni modifiée.
+    </div>
+  </main>
+
+  <aside>
+    <h2>Mode</h2>
+    <div class="seg" id="mode">
+      <button type="button" data-mode="demo" class="on">Démonstration</button>
+      <button type="button" data-mode="live">Données réelles</button>
+    </div>
+    <div class="status" id="status" data-s="demo" style="margin-top:10px">
+      <span class="dot"></span><span id="statusText">Mode démonstration</span>
+    </div>
+
+    <div id="demoPanel">
+      <h2>Données de démonstration</h2>
+      <label class="field"><span>Intervenant</span><input type="text" id="d-name" maxlength="80" value="Momo"></label>
+      <label class="field"><span>Fonction (2ᵉ ligne, facultative)</span><input type="text" id="d-role" maxlength="80" value=""></label>
+      <label class="field"><span>Sujet</span><input type="text" id="d-sujet" maxlength="160" value="Présentation de JustStream"></label>
+      <label class="field"><span>Légende du média</span><input type="text" id="d-legend" maxlength="160" value="Bouton du Stream Deck"></label>
+      <div class="grid2">
+        <label class="row"><input type="checkbox" id="d-media" checked> Média sélectionné</label>
+        <label class="field" style="margin:0"><span>Thème</span>
+          <select id="d-theme"><option value="red">red</option><option value="blue">blue</option><option value="">(aucun)</option></select>
+        </label>
+      </div>
+    </div>
+
+    <div id="livePanel" class="hidden">
+      <h2>Données réelles (lecture seule)</h2>
+      <label class="field"><span>Adresse de l'API overlay</span><input type="text" id="apiUrl"></label>
+      <button type="button" class="btn" id="apiApply">Appliquer</button>
+      <table class="kv" id="liveTable"></table>
+      <ul class="warn" id="liveWarn"></ul>
+    </div>
+
+    <h2>Overlays affichés</h2>
+    <div class="grid2" id="toggles"></div>
+    <div style="margin-top:6px"><button type="button" class="btn" id="replay">Rejouer les entrées</button></div>
+
+    <h2>Fond de l'aperçu</h2>
+    <select id="bgSel">
+      <option value="image">Plateau (test)</option>
+      <option value="gris">Gris neutre</option>
+      <option value="damier">Damier (transparence)</option>
+      <option value="noir">Noir</option>
+      <option value="vert">Vert</option>
+    </select>
+
+    <h2>Adresses pour OBS</h2>
+    <div class="urls" id="urls"></div>
+    <div class="note" id="urlNote"></div>
+  </aside>
+</div>
+<script>
+/*
+ * Configuration des overlays JustStream.
+ *
+ * Ce fichier est chargé par chaque overlay et par preview.html.
+ * Toutes les valeurs peuvent aussi être remplacées pour UNE source OBS par un
+ * paramètre d'URL (voir README) : ex. intervenant.html?api=http://10.1.1.94/...
+ */
+window.JUSTSTREAM_OVERLAY_CONFIG = {
+  /*
+   * Adresse de l'API overlay (lecture seule).
+   * - Chemin relatif (défaut) : l'API est servie par le même serveur que les
+   *   overlays, ce qui est le cas si vous copiez tout le dossier sur le Raspberry Pi.
+   *   Il est résolu par rapport à index.html
+   * - Adresse complète : "http://10.1.1.94/overlays/overlay_api.php"
+   *   (obligatoire si les pages sont ouvertes depuis un fichier local du PC OBS).
+   */
+  apiUrl: "overlay_api.php",
+
+  /* Intervalle entre deux lectures de l'API (ms). Une seule requête à la fois. */
+  pollMs: 750,
+  /* Délai maximum d'une requête avant abandon (ms). */
+  timeoutMs: 2500,
+  /* Délai maximum entre deux tentatives quand le serveur ne répond plus (ms). */
+  maxRetryMs: 5000,
+
+  animation: {
+    /* Durée de disparition avant un changement de texte (ms) : doit être >= --js-out du CSS. */
+    outMs: 300,
+    /* Rejouer l'animation d'entrée quand OBS réaffiche la source. */
+    replayOnObsShow: true
+  },
+
+  /* Couleur d'accent selon le thème de la scène (clé = valeur de "themes" dans le JSON). */
+  themeAccents: {
+    red: "#DC2626",
+    blue: "#3B82F6"
+  },
+  /* Appliquer automatiquement le thème de la scène (si elle est connue). */
+  applyTheme: true,
+
+  intervenant: {
+    /* Afficher le nom en majuscules. */
+    uppercase: true,
+    /* Deuxième ligne (fonction, titre…). Vide = ligne masquée. Paramètre d'URL : ?fonction= */
+    role: ""
+  },
+
+  sujet: {
+    /*
+     * Origine du texte du bandeau Sujet :
+     *  "auto"  : nom de la scène DÉDUITE de la vue courante (voir README) ;
+     *  "off"   : bandeau vide tant qu'aucun texte n'est fourni par l'URL.
+     * Dans tous les cas, ?texte=... (texte fixe) et ?scene=N (scène n° N de la
+     * phase courante) sont prioritaires.
+     */
+    mode: "auto",
+    /* Étiquette rouge à gauche du bandeau ("" pour la masquer). Paramètre : ?label= */
+    label: "Sujet"
+  },
+
+  media: {
+    /* Étiquette bleue de la légende ("" pour la masquer). Paramètre : ?label= */
+    label: "Média"
+  },
+
+  direct: {
+    /* Texte de la boîte rouge. Paramètre : ?texte= */
+    text: "Direct"
+  },
+
+  horloge: {
+    /* Afficher les secondes (HH:MM:SS). Paramètre : ?secondes=1 */
+    seconds: false,
+    /* Faire clignoter le séparateur. Paramètre : ?clignote=1 */
+    blink: false
+  },
+
+  logo: {
+    /* Image PNG transparente à afficher (à côté de index.html). Paramètre : ?src= */
+    src: "logo.png"
+  }
+};
+
+/*
+ * JustStream Overlays — noyau commun (JavaScript natif, sans dépendance).
+ *
+ *  - lecture de la configuration (config/config.js + paramètres d'URL) ;
+ *  - interrogation séquentielle de l'API (jamais deux requêtes en même temps),
+ *    avec délai maximum, nouvelle tentative et conservation des dernières
+ *    données valides ;
+ *  - mode démonstration (?demo=1) et pilotage par preview.html (?preview=1),
+ *    sans aucun accès à l'API ;
+ *  - affichage sécurisé : uniquement textContent, jamais innerHTML ;
+ *  - animations : rejouées seulement si le contenu affiché change réellement ;
+ *  - événements OBS (obsSourceVisibleChanged).
+ */
+(function () {
+  "use strict";
+
+  var DEFAULTS = {
+    apiUrl: "overlay_api.php",
+    pollMs: 750,
+    timeoutMs: 2500,
+    maxRetryMs: 5000,
+    animation: { outMs: 300, replayOnObsShow: true },
+    themeAccents: { red: "#DC2626", blue: "#3B82F6" },
+    applyTheme: true,
+    intervenant: { uppercase: true, role: "" },
+    sujet: { mode: "auto", label: "Sujet" },
+    media: { label: "Média" },
+    direct: { text: "Direct" },
+    horloge: { seconds: false, blink: false },
+    logo: { src: "logo.png" }
+  };
+
+  function merge(base, extra) {
+    var out = {};
+    var k;
+    for (k in base) { if (Object.prototype.hasOwnProperty.call(base, k)) out[k] = base[k]; }
+    if (!extra || typeof extra !== "object") return out;
+    for (k in extra) {
+      if (!Object.prototype.hasOwnProperty.call(extra, k)) continue;
+      var v = extra[k];
+      if (v && typeof v === "object" && !Array.isArray(v) && base[k] && typeof base[k] === "object") {
+        out[k] = merge(base[k], v);
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  var cfg = merge(DEFAULTS, window.JUSTSTREAM_OVERLAY_CONFIG);
+  var params = new URLSearchParams(window.location.search);
+
+  /* ------------------------------------------------------------------ outils */
+  function param(name, def) {
+    return params.has(name) ? params.get(name) : def;
+  }
+  function flag(name, def) {
+    if (!params.has(name)) return def;
+    var v = String(params.get(name)).toLowerCase();
+    return !(v === "0" || v === "false" || v === "non" || v === "off" || v === "no");
+  }
+  function num(name, def, min, max) {
+    var n = Number(param(name, def));
+    if (!isFinite(n)) n = def;
+    return Math.min(max, Math.max(min, n));
+  }
+  /* Convertit n'importe quelle valeur reçue en texte sûr (affiché via textContent). */
+  function str(v, max) {
+    if (typeof v === "number" && isFinite(v)) v = String(v);
+    if (typeof v !== "string") return "";
+    v = v.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim();
+    var lim = max || 200;
+    return v.length > lim ? v.slice(0, lim) : v;
+  }
+  function obj(v) { return v && typeof v === "object" && !Array.isArray(v) ? v : null; }
+
+  /* ------------------------------------------------------------------ données */
+  /* Données fictives du mode démonstration (jamais envoyées au serveur). */
+  var DEMO = {
+    ok: true, api: "juststream-overlay", version: 1, demo: true,
+    stream: { name: "demo", source: "demo" },
+    phase: { id: "p01", file: "phase_1.json", source: "demo", valid: true },
+    view: { name: "intv1_media", source: "demo" },
+    speaker: { name: "Momo", color: "336699", box: 1 },
+    media: { selected: true, file: "pdf.pdf", name: "bouton", legend: "Bouton du Stream Deck",
+             page: 3, in_phase: true, source: "demo" },
+    scene: { index: 1, name: "Présentation de JustStream", view: "intv1_media", media: "bouton",
+             theme: "red", source: "demo" },
+    scenes: [
+      { index: 1, name: "Présentation de JustStream", view: "intv1_media", media: "bouton", theme: "red" },
+      { index: 2, name: "Questions du public", view: "intv1_only", media: "", theme: "blue" }
+    ],
+    themes: ["red", "blue"],
+    theme: "red",
+    warnings: []
+  };
+
+  /* Vérifie la forme générale d'une réponse de l'API overlay. */
+  function isValidPayload(d) {
+    return !!(obj(d) && d.api === "juststream-overlay" && d.ok !== false);
+  }
+
+  /* Texte du bandeau Sujet (voir README) : ?texte > ?scene=N > scène déduite. */
+  function subjectText(d) {
+    if (params.has("texte")) return str(params.get("texte"), 160);
+    if (params.has("scene")) {
+      var n = parseInt(params.get("scene"), 10);
+      var list = d && Array.isArray(d.scenes) ? d.scenes : [];
+      for (var i = 0; i < list.length; i++) {
+        if (obj(list[i]) && list[i].index === n) return str(list[i].name, 160);
+      }
+      return "";
+    }
+    var mode = String(param("mode", cfg.sujet.mode));
+    if (mode === "off") return "";
+    var sc = d && obj(d.scene);
+    return sc ? str(sc.name, 160) : "";
+  }
+
+  /* Thème courant : ?theme > scène choisie par ?scene > thème déduit. */
+  function themeName(d) {
+    if (params.has("theme")) return str(params.get("theme"), 40);
+    if (!d) return "";
+    if (params.has("scene") && Array.isArray(d.scenes)) {
+      var n = parseInt(params.get("scene"), 10);
+      for (var i = 0; i < d.scenes.length; i++) {
+        if (obj(d.scenes[i]) && d.scenes[i].index === n) return str(d.scenes[i].theme, 40);
+      }
+    }
+    return str(d.theme, 40);
+  }
+
+  function applyTheme(d) {
+    if (!cfg.applyTheme && !params.has("theme")) return;
+    var t = themeName(d);
+    var map = obj(cfg.themeAccents) || {};
+    var color = Object.prototype.hasOwnProperty.call(map, t) ? String(map[t]) : "";
+    if (!/^#[0-9a-fA-F]{3,8}$/.test(color)) color = "";
+    var root = document.documentElement;
+    if (color) root.style.setProperty("--js-accent", color);
+    else root.style.removeProperty("--js-accent");
+    root.setAttribute("data-theme", color ? t : "");
+  }
+
+  /* ------------------------------------------------------------------ requêtes */
+  var stats = { requests: 0, inflight: 0, maxInflight: 0, errors: 0, lastOk: 0 };
+
+  function resolveApiUrl() {
+    var raw = param("api", cfg.apiUrl);
+    try {
+      var u = new URL(raw, window.location.href);
+      if (u.protocol !== "http:" && u.protocol !== "https:" && u.protocol !== "file:") return null;
+      return u.href;
+    } catch (e) { return null; }
+  }
+
+  /*
+   * Interrogation séquentielle : la requête suivante n'est programmée qu'une
+   * fois la précédente terminée. En cas d'échec, les dernières données valides
+   * restent affichées et l'intervalle s'allonge progressivement (maxRetryMs).
+   */
+  function Poller(url, onData, onStatus) {
+    var stopped = false, timer = null, fails = 0;
+    var every = num("poll", cfg.pollMs, 250, 10000);
+    var timeout = Math.max(500, Number(cfg.timeoutMs) || 2500);
+    var maxRetry = Math.max(every, Number(cfg.maxRetryMs) || 5000);
+
+    function schedule() {
+      if (stopped) return;
+      var delay = fails ? Math.min(maxRetry, every * Math.pow(2, Math.min(fails, 5))) : every;
+      timer = setTimeout(tick, delay);
+    }
+
+    function tick() {
+      timer = null;
+      if (stopped) return;
+      var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      var killer = setTimeout(function () { if (ctrl) ctrl.abort(); }, timeout);
+      stats.requests++;
+      stats.inflight++;
+      stats.maxInflight = Math.max(stats.maxInflight, stats.inflight);
+      var sep = url.indexOf("?") >= 0 ? "&" : "?";
+      fetch(url + sep + "_=" + Date.now(), {
+        method: "GET", cache: "no-store", credentials: "omit",
+        signal: ctrl ? ctrl.signal : undefined
+      }).then(function (r) {
+        return r.text().then(function (t) {
+          if (t.length > 1000000) throw new Error("Réponse trop volumineuse");
+          var d;
+          try { d = JSON.parse(t); } catch (e) { throw new Error("Réponse non JSON (HTTP " + r.status + ")"); }
+          if (!obj(d) || d.api !== "juststream-overlay") throw new Error("Réponse inattendue (HTTP " + r.status + ")");
+          if (d.ok === false) throw new Error(str(d.error) || "API indisponible");
+          return d;
+        });
+      }).then(function (d) {
+        fails = 0;
+        stats.lastOk = Date.now();
+        onData(d);
+        onStatus("ok", "");
+      }).catch(function (e) {
+        fails++;
+        stats.errors++;
+        onStatus("error", e && e.name === "AbortError" ? "Délai dépassé" : String(e && e.message || e));
+      }).then(function () {
+        clearTimeout(killer);
+        stats.inflight--;
+        schedule();
+      });
+    }
+
+    tick();
+    return { stop: function () { stopped = true; if (timer) clearTimeout(timer); } };
+  }
+
+  /* ------------------------------------------------------------------ affichage */
+  /*
+   * Présentateur d'un élément animé : n'agit que si la « clé » du contenu
+   * change. Texte différent pendant l'affichage -> sortie, mise à jour, entrée.
+   */
+  function Presenter(root, apply) {
+    var shown = false, key = null, token = 0;
+    var outMs = Math.max(0, Number(cfg.animation.outMs) || 300);
+
+    function show() {
+      if (root.classList.contains("no-anim")) root.classList.remove("no-anim");
+      void root.offsetWidth;                // relance propre de la transition
+      root.classList.add("is-in");
+      shown = true;
+    }
+    function hide() {
+      root.classList.remove("is-in");
+      shown = false;
+    }
+
+    return {
+      update: function (vm) {
+        var k = JSON.stringify(vm);
+        if (k === key) return false;        // contenu identique : rien ne bouge
+        key = k;
+        var my = ++token;
+        if (!vm.visible) { hide(); return true; }
+        if (shown) {
+          hide();
+          setTimeout(function () {
+            if (my !== token) return;
+            apply(vm);
+            show();
+          }, outMs);
+        } else {
+          apply(vm);
+          show();
+        }
+        return true;
+      },
+      /* OBS vient de réafficher la source : rejouer l'entrée si l'élément est visible. */
+      replay: function () {
+        if (!shown) return;
+        root.classList.add("no-anim");
+        root.classList.remove("is-in");
+        void root.offsetWidth;
+        show();
+      },
+      isShown: function () { return shown; }
+    };
+  }
+
+  /* Réduit la taille du texte pour qu'il tienne dans son conteneur. */
+  function fitText(el, minPx) {
+    el.style.fontSize = "";
+    var size = parseFloat(window.getComputedStyle(el).fontSize) || 40;
+    var min = minPx || Math.round(size * 0.6);
+    var guard = 40;
+    while (el.scrollWidth > el.clientWidth + 1 && size > min && guard-- > 0) {
+      size -= 2;
+      el.style.fontSize = size + "px";
+    }
+  }
+
+  function setText(el, text) {
+    if (el.textContent !== text) el.textContent = text;   // jamais innerHTML
+  }
+
+  /* ------------------------------------------------------------------ OBS / aperçu */
+  var visibilityHandlers = [];
+  function onObsShow(fn) { visibilityHandlers.push(fn); }
+  function obsVisible(visible) {
+    if (!visible || !cfg.animation.replayOnObsShow) return;
+    visibilityHandlers.forEach(function (fn) { try { fn(); } catch (e) { /* ignoré */ } });
+  }
+  window.addEventListener("obsSourceVisibleChanged", function (e) { obsVisible(!!(e && e.detail)); });
+
+  var debugEl = null;
+  function status(kind, msg) {
+    document.documentElement.setAttribute("data-js-status", kind);
+    if (!flag("debug", false)) return;
+    if (!debugEl) {
+      debugEl = document.createElement("div");
+      debugEl.className = "js-debug";
+      document.body.appendChild(debugEl);
+    }
+    debugEl.setAttribute("data-status", kind);
+    var label = kind === "ok" ? "API connectée" : kind === "demo" ? "Mode démonstration"
+      : kind === "preview" ? "Aperçu" : "API injoignable : " + msg + " — dernières données conservées";
+    setText(debugEl, label);
+  }
+
+  /*
+   * Démarre un overlay.
+   *   render(data) : appelé avec des données valides (API, démo ou aperçu).
+   *   needsData    : false pour les overlays sans données (Direct, Horloge, Logo).
+   */
+  /* Attend les polices du système (mesure correcte des textes), 1,5 s maximum. */
+  var fontsReady = Promise.race([
+    document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(),
+    new Promise(function (res) { setTimeout(res, 1500); })
+  ]);
+
+  function start(opts) {
+    fontsReady.then(function () { startNow(opts); });
+  }
+
+  /* Plusieurs overlays peuvent partager la même page : une seule source de données. */
+  var renderers = [], last = null, previewReady = false, sourceStarted = false;
+
+  function handle(d) {
+    last = d;
+    applyTheme(d);
+    renderers.forEach(function (r) {
+      try { r(d); } catch (e) { if (window.console) console.error(e); }
+    });
+  }
+
+  function setupPreview() {
+    if (previewReady) return;
+    previewReady = true;
+    status("preview", "");
+    window.addEventListener("message", function (ev) {
+      if (ev.source !== window.parent) return;          // seul preview.html parent est écouté
+      var m = obj(ev.data);
+      if (!m || m.channel !== "juststream-overlay") return;
+      if (m.type === "data" && isValidPayload(m.data)) handle(m.data);
+      if (m.type === "visible") obsVisible(!!m.visible);
+    });
+    try { window.parent.postMessage({ channel: "juststream-overlay", type: "ready" }, "*"); } catch (e) { /* ignoré */ }
+  }
+
+  function startNow(opts) {
+    var inPreview = flag("preview", false) && window.parent !== window;
+    if (inPreview) setupPreview();
+
+    if (opts.needsData === false) {
+      try { opts.render(null); } catch (e) { if (window.console) console.error(e); }
+      if (!inPreview && !sourceStarted) status("ok", "");
+      return;
+    }
+
+    renderers.push(opts.render);
+    if (last) { try { opts.render(last); } catch (e) { /* ignoré */ } }
+    if (inPreview || sourceStarted) return;
+    sourceStarted = true;
+
+    if (flag("demo", false)) {
+      status("demo", "");
+      handle(DEMO);
+      return;
+    }
+    var url = resolveApiUrl();
+    if (!url) { status("error", "adresse d'API invalide"); return; }
+    Poller(url, handle, status);
+  }
+
+  window.JustStreamOverlay = {
+    config: cfg, param: param, flag: flag, num: num, str: str, obj: obj,
+    DEMO: DEMO, isValidPayload: isValidPayload, subjectText: subjectText, themeName: themeName,
+    Poller: Poller, Presenter: Presenter, fitText: fitText, setText: setText,
+    onObsShow: onObsShow, start: start, stats: stats, resolveApiUrl: resolveApiUrl
+  };
+})();
+
+/*
+ * JustStream — page d'aperçu des overlays (preview.html).
+ *
+ * Les overlays sont chargés dans des iframes avec ?preview=1 : ils n'interrogent
+ * pas l'API eux-mêmes et reçoivent leurs données de cette page par postMessage.
+ *  - Mode démonstration : données fictives, AUCUNE requête réseau.
+ *  - Mode données réelles : une seule interrogation séquentielle de l'API
+ *    overlay (lecture seule), partagée par tous les overlays.
+ */
+(function () {
+  "use strict";
+  var J = window.JustStreamOverlay;
+  var $ = function (id) { return document.getElementById(id); };
+
+  var OVERLAYS = [
+    { id: "intervenant", label: "Intervenant" },
+    { id: "sujet", label: "Sujet" },
+    { id: "media", label: "Média" },
+    { id: "direct", label: "Direct" },
+    { id: "horloge", label: "Horloge" },
+    { id: "logo", label: "Logo" }
+  ];
+
+  var stage = $("stage"), wrap = $("stageWrap");
+  var frames = {};
+  var mode = "demo";
+  var current = null;          // dernières données diffusées
+  var poller = null;
+
+  /* ---------------------------------------------------------------- scène 16:9 */
+  function fit() { stage.style.transform = "scale(" + (wrap.clientWidth / 1920) + ")"; }
+  window.addEventListener("resize", fit);
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(wrap);
+  fit();
+
+  /* ---------------------------------------------------------------- iframes */
+  OVERLAYS.forEach(function (o) {
+    var f = document.createElement("iframe");
+    f.src = "index.html?type=" + o.id + "&preview=1";
+    f.title = o.label;
+    f.setAttribute("data-overlay", o.id);
+    f.setAttribute("allowtransparency", "true");
+    stage.appendChild(f);
+    frames[o.id] = f;
+
+    var lab = document.createElement("label");
+    lab.className = "row";
+    var cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = true;
+    cb.id = "t-" + o.id;
+    cb.addEventListener("change", function () {
+      f.classList.toggle("off", !cb.checked);
+      post(f, { type: "visible", visible: cb.checked });   // comme obsSourceVisibleChanged
+    });
+    lab.appendChild(cb);
+    lab.appendChild(document.createTextNode(" " + o.label));
+    $("toggles").appendChild(lab);
+  });
+
+  function post(frame, msg) {
+    msg.channel = "juststream-overlay";
+    try { frame.contentWindow.postMessage(msg, "*"); } catch (e) { /* iframe pas prête */ }
+  }
+  function broadcast(data) {
+    current = data;
+    Object.keys(frames).forEach(function (k) { post(frames[k], { type: "data", data: data }); });
+  }
+  window.addEventListener("message", function (ev) {
+    var m = J.obj(ev.data);
+    if (!m || m.channel !== "juststream-overlay" || m.type !== "ready") return;
+    Object.keys(frames).forEach(function (k) {
+      if (frames[k].contentWindow === ev.source && current) post(frames[k], { type: "data", data: current });
+    });
+  });
+
+  $("replay").addEventListener("click", function () {
+    Object.keys(frames).forEach(function (k) { post(frames[k], { type: "visible", visible: true }); });
+  });
+  $("bgSel").addEventListener("change", function () { $("bg").setAttribute("data-bg", this.value); });
+
+  /* ---------------------------------------------------------------- démonstration */
+  function demoData() {
+    var d = JSON.parse(JSON.stringify(J.DEMO));       // copie : les données d'origine ne changent pas
+    var theme = $("d-theme").value;
+    d.speaker.name = J.str($("d-name").value, 80);
+    d.scene.name = J.str($("d-sujet").value, 160);
+    d.scene.theme = theme;
+    d.scenes[0].name = d.scene.name;
+    d.theme = theme || null;
+    d.media.legend = J.str($("d-legend").value, 160);
+    d.media.selected = $("d-media").checked;
+    d.view.name = d.media.selected ? "intv1_media" : "intv1_only";
+    return d;
+  }
+  ["d-name", "d-sujet", "d-legend", "d-theme", "d-media"].forEach(function (id) {
+    $(id).addEventListener("input", function () { if (mode === "demo") broadcast(demoData()); });
+    $(id).addEventListener("change", function () { if (mode === "demo") broadcast(demoData()); });
+  });
+  // La fonction (2e ligne) est un paramètre d'URL de l'overlay : on recharge l'iframe.
+  var roleTimer = null;
+  $("d-role").addEventListener("input", function () {
+    clearTimeout(roleTimer);
+    roleTimer = setTimeout(function () {
+      var v = J.str($("d-role").value, 80);
+      frames.intervenant.src = "index.html?type=intervenant&preview=1" + (v ? "&fonction=" + encodeURIComponent(v) : "");
+    }, 400);
+  });
+
+  /* ---------------------------------------------------------------- données réelles */
+  function defaultApi() {
+    var raw = J.param("api", J.config.apiUrl);
+    try { return new URL(raw, window.location.href).href; } catch (e) { return ""; }
+  }
+  $("apiUrl").value = defaultApi();
+
+  function setStatus(s, text) {
+    $("status").setAttribute("data-s", s);
+    $("statusText").textContent = text;
+  }
+
+  function row(label, value, source) {
+    var tr = document.createElement("tr");
+    var a = document.createElement("td"), b = document.createElement("td");
+    a.textContent = label;
+    b.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+    if (source) {
+      var s = document.createElement("span");
+      s.className = "src " + source;
+      s.textContent = "(" + ({ state: "état", fallback: "par défaut", inferred: "déduite", demo: "démo" }[source] || source) + ")";
+      b.appendChild(s);
+    }
+    tr.appendChild(a); tr.appendChild(b);
+    return tr;
+  }
+
+  function showLive(d) {
+    var t = $("liveTable");
+    t.textContent = "";
+    var o = J.obj;
+    t.appendChild(row("Stream", o(d.stream) && d.stream.name, o(d.stream) && d.stream.source));
+    t.appendChild(row("Phase", o(d.phase) && (d.phase.id + (d.phase.file ? " · " + d.phase.file : "")), o(d.phase) && d.phase.source));
+    t.appendChild(row("Vue", o(d.view) && d.view.name, o(d.view) && d.view.source));
+    t.appendChild(row("Intervenant", o(d.speaker) && d.speaker.name));
+    t.appendChild(row("Média", o(d.media) && (d.media.selected ? (d.media.name || d.media.file) + " — « " + (d.media.legend || "") + " »" : "non affiché (" + (d.media.reason || "") + ")")));
+    t.appendChild(row("Scène", o(d.scene) && d.scene.name, o(d.scene) && d.scene.source));
+    t.appendChild(row("Thème", d.theme));
+    t.appendChild(row("Requêtes", J.stats.requests + " (en parallèle max : " + J.stats.maxInflight + ")"));
+    var w = $("liveWarn");
+    w.textContent = "";
+    (Array.isArray(d.warnings) ? d.warnings : []).forEach(function (x) {
+      var li = document.createElement("li");
+      li.textContent = J.str(x, 300);
+      w.appendChild(li);
+    });
+  }
+
+  function startLive() {
+    stopLive();
+    var url = $("apiUrl").value.trim();
+    try {
+      var u = new URL(url, window.location.href);
+      if (!/^https?:$|^file:$/.test(u.protocol)) throw new Error();
+      url = u.href;
+    } catch (e) { setStatus("error", "Adresse d'API invalide"); return; }
+    setStatus("", "Connexion…");
+    poller = J.Poller(url, function (d) {
+      broadcast(d);
+      showLive(d);
+    }, function (s, msg) {
+      if (s === "ok") setStatus("ok", "API connectée — actualisation toutes les " + J.num("poll", J.config.pollMs, 250, 10000) + " ms");
+      else setStatus("error", "API injoignable (" + msg + ") — dernières données conservées, nouvelle tentative…");
+    });
+  }
+  function stopLive() { if (poller) { poller.stop(); poller = null; } }
+  $("apiApply").addEventListener("click", function () { if (mode === "live") startLive(); });
+
+  /* ---------------------------------------------------------------- mode */
+  function setMode(m) {
+    mode = m;
+    document.querySelectorAll("#mode button").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-mode") === m);
+    });
+    $("demoPanel").classList.toggle("hidden", m !== "demo");
+    $("livePanel").classList.toggle("hidden", m !== "live");
+    if (m === "demo") {
+      stopLive();
+      setStatus("demo", "Mode démonstration — aucune requête réseau");
+      broadcast(demoData());
+    } else {
+      startLive();
+    }
+  }
+  document.querySelectorAll("#mode button").forEach(function (b) {
+    b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); });
+  });
+
+  /* ---------------------------------------------------------------- adresses OBS */
+  (function urls() {
+    var base = new URL("index.html", window.location.href);
+    var box = $("urls");
+    OVERLAYS.forEach(function (o) {
+      var href = base.href + "?type=" + o.id;
+      var div = document.createElement("div");
+      var code = document.createElement("code");
+      code.textContent = href;
+      code.title = href;
+      var btn = document.createElement("button");
+      btn.type = "button"; btn.className = "btn"; btn.textContent = "Copier";
+      btn.addEventListener("click", function () {
+        if (navigator.clipboard) navigator.clipboard.writeText(href).then(function () { btn.textContent = "Copié"; });
+      });
+      div.appendChild(code); div.appendChild(btn);
+      box.appendChild(div);
+    });
+    if (window.location.protocol === "file:") {
+      $("urlNote").textContent = "Page ouverte depuis un fichier local : pour les données réelles, indiquez l'adresse complète de l'API (http://…/api/overlay.php).";
+    }
+  })();
+
+  setMode(J.param("mode", "demo") === "live" ? "live" : "demo");
+})();
+</script>
+</body>
+</html>

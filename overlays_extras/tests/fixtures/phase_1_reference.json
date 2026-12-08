@@ -1,0 +1,160 @@
+{
+  "template": "run_1people_1media",
+  "intv1": {
+    "name": "momo",
+    "bgccolor": "336699",
+    "box": 1
+  },
+  "media": [
+    {
+      "name": "bouton",
+      "path": "\\\\10.1.1.94\\Stream\\stream1\\medias\\pdf.pdf",
+      "legend": "Bouton du stream deck",
+      "page": 3,
+      "focus_top": [
+        100,
+        20,
+        400,
+        250
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "name": "explication des boutons",
+      "view": "intv1_media",
+      "media": "bouton",
+      "theme": "red",
+      "prompteur": ""
+    },
+    {
+      "name": "explication des boutons sans media",
+      "view": "intv1_only",
+      "media": "",
+      "theme": "red",
+      "prompteur": "test.txt"
+    }
+  ],
+  "views": {
+    "intv1_only": {
+      "transition_rate_ms": 600,
+      "transition_easing": "Linear",
+      "boxes": [
+        {
+          "box": 1,
+          "on_air": true,
+          "source": "3",
+          "size": 1,
+          "x": 16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 2,
+          "on_air": false,
+          "source": "3",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 3,
+          "on_air": false,
+          "source": "3",
+          "size": 1,
+          "x": 0,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 4,
+          "on_air": false,
+          "source": "7",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        }
+      ]
+    },
+    "intv1_media": {
+      "transition_rate_ms": 600,
+      "transition_easing": "Linear",
+      "boxes": [
+        {
+          "box": 1,
+          "on_air": true,
+          "source": "3",
+          "size": 1,
+          "x": 16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 2,
+          "on_air": false,
+          "source": "3",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 3,
+          "on_air": true,
+          "source": "3",
+          "size": 1,
+          "x": 17.28,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 4,
+          "on_air": false,
+          "source": "7",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        }
+      ]
+    }
+  },
+  "themes": [
+    "red",
+    "blue"
+  ]
+}

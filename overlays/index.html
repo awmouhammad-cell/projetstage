@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>JustStream — Overlays</title>
+<style>
+/* ==========================================================================
+   JustStream — Overlays V1
+   Une seule page pour les 6 overlays : index.html?type=intervenant (sujet, media,
+   direct, horloge, logo). Sans type : tous les overlays dans la même source.
+
+   >>> Pour changer les COULEURS, les POSITIONS ou les TAILLES, modifiez les
+   >>> variables du bloc :root ci-dessous (voir README, section 8).
+   ========================================================================== */
+
+:root {
+  /* ---- Couleurs de l'identité JustStream ---- */
+  --js-blue: #08278B;          /* bleu principal */
+  --js-red: #DC2626;           /* rouge (DIRECT, accents) */
+  --js-white: #FFFFFF;
+  --js-night: #101827;         /* bleu nuit */
+  --js-accent: var(--js-red);  /* accent, remplacé selon le thème de la scène */
+
+  /* ---- Typographie ---- */
+  --js-font: "Bahnschrift SemiCondensed", "Bahnschrift", "Roboto Condensed",
+             "Arial Narrow", "Liberation Sans Narrow", sans-serif;
+
+  /* ---- Animations ---- */
+  --js-in: 420ms;              /* durée d'apparition */
+  --js-out: 260ms;             /* durée de disparition (garder <= animation.outMs de config.js) */
+  --js-ease-in: cubic-bezier(.16, .84, .24, 1);
+  --js-ease-out: cubic-bezier(.6, 0, .84, .3);
+
+  /* ---- Positions (pixels sur l'image 1920 × 1080) ---- */
+  --safe-x: 96px;                     /* marge gauche / droite */
+
+  --lt-left: var(--safe-x);           /* Intervenant */
+  --lt-bottom: 216px;
+  --lt-max-width: 900px;
+
+  --sujet-left: var(--safe-x);        /* Sujet */
+  --sujet-bottom: 72px;
+  --sujet-width: 1460px;
+  --sujet-height: 108px;
+
+  --md-right: var(--safe-x);          /* Média (légende) */
+  --md-bottom: 216px;
+  --md-max-width: 820px;
+
+  --direct-left: var(--safe-x);       /* Direct */
+  --direct-top: 56px;
+
+  --clock-right: var(--safe-x);       /* Horloge (alignée sur le bandeau Sujet) */
+  --clock-bottom: 72px;
+  --clock-height: 108px;
+
+  --logo-right: var(--safe-x);        /* Logo */
+  --logo-top: 48px;
+  --logo-max-width: 300px;
+  --logo-max-height: 110px;
+}
+
+/* ---- Page : 1920 × 1080, fond entièrement transparent ---- */
+html, body {
+  margin: 0; padding: 0;
+  width: 1920px; height: 1080px;
+  overflow: hidden;
+  background: transparent !important;
+}
+body {
+  font-family: var(--js-font);
+  color: var(--js-white);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+.stage { position: absolute; inset: 0; }
+.ov { position: absolute; }
+.txt { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Coupe les transitions (reprise après un masquage OBS) */
+.no-anim, .no-anim * { transition: none !important; animation: none !important; }
+
+/* ==========================================================================
+   1. INTERVENANT — bandeau bas gauche
+   ========================================================================== */
+.lt {
+  left: var(--lt-left); bottom: var(--lt-bottom);
+  display: flex; align-items: stretch;
+  max-width: var(--lt-max-width);
+}
+.lt-accent {
+  width: 14px; background: var(--js-accent);
+  transform: scaleY(0); transform-origin: 50% 100%;
+  transition: transform var(--js-out) var(--js-ease-out) 120ms;
+}
+.lt-body { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.lt-name, .lt-role {
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path var(--js-out) var(--js-ease-out);
+}
+.lt-name { background: var(--js-blue); padding: 6px 34px 4px 26px; max-width: calc(var(--lt-max-width) - 14px); box-sizing: border-box; }
+.lt-name .txt {
+  font-size: 66px; line-height: 76px; font-weight: 700; letter-spacing: .5px;
+  text-transform: uppercase;
+  transform: translateX(-40px); opacity: 0;
+  transition: transform var(--js-out) var(--js-ease-out), opacity var(--js-out) linear;
+}
+.lt-role { background: var(--js-white); padding: 2px 30px 2px 26px; max-width: calc(var(--lt-max-width) - 14px); box-sizing: border-box; }
+.lt-role .txt { color: var(--js-night); font-size: 36px; line-height: 46px; font-weight: 600; }
+.lt-role.is-empty { display: none; }
+.lt.keep-case .lt-name .txt { text-transform: none; }
+
+.lt.is-in .lt-accent { transform: scaleY(1); transition: transform 180ms var(--js-ease-in); }
+.lt.is-in .lt-name { clip-path: inset(0 0 0 0); transition: clip-path var(--js-in) var(--js-ease-in) 90ms; }
+.lt.is-in .lt-name .txt { transform: none; opacity: 1;
+  transition: transform var(--js-in) var(--js-ease-in) 170ms, opacity 200ms linear 170ms; }
+.lt.is-in .lt-role { clip-path: inset(0 0 0 0); transition: clip-path var(--js-in) var(--js-ease-in) 220ms; }
+
+/* ==========================================================================
+   2. SUJET — grand bandeau bleu
+   ========================================================================== */
+.sujet {
+  left: var(--sujet-left); bottom: var(--sujet-bottom);
+  width: var(--sujet-width); height: var(--sujet-height);
+  display: flex; align-items: stretch;
+}
+.sujet-tag {
+  flex: none; display: flex; align-items: center;
+  background: var(--js-accent); padding: 0 26px;
+  font-size: 34px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase;
+  transform: scaleX(0); transform-origin: 0 50%;
+  transition: transform var(--js-out) var(--js-ease-out) 80ms;
+}
+.sujet-tag.is-empty { display: none; }
+.sujet-band {
+  flex: 1; min-width: 0; display: flex; align-items: center;
+  background: var(--js-blue);
+  box-shadow: inset 0 -6px 0 var(--js-night);
+  padding: 0 36px 4px 32px;
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path var(--js-out) var(--js-ease-out);
+}
+.sujet-band .txt {
+  width: 100%;
+  font-size: 70px; line-height: 90px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px;
+  transform: translateY(26px); opacity: 0;
+  transition: transform var(--js-out) var(--js-ease-out), opacity var(--js-out) linear;
+}
+.sujet.is-in .sujet-tag { transform: scaleX(1); transition: transform 220ms var(--js-ease-in); }
+.sujet.is-in .sujet-band { clip-path: inset(0 0 0 0); transition: clip-path var(--js-in) var(--js-ease-in) 120ms; }
+.sujet.is-in .sujet-band .txt { transform: none; opacity: 1;
+  transition: transform var(--js-in) var(--js-ease-in) 260ms, opacity 220ms linear 260ms; }
+
+/* ==========================================================================
+   3. MÉDIA — légende du média (bas droite)
+   ========================================================================== */
+.md {
+  right: var(--md-right); bottom: var(--md-bottom);
+  display: flex; align-items: stretch; max-width: var(--md-max-width);
+}
+.md-tag {
+  flex: none; display: flex; align-items: center;
+  background: var(--js-blue); padding: 0 18px;
+  font-size: 28px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase;
+  clip-path: inset(0 0 0 100%);
+  transition: clip-path var(--js-out) var(--js-ease-out) 80ms;
+}
+.md-tag.is-empty { display: none; }
+.md-band {
+  min-width: 0; background: var(--js-white); border-right: 10px solid var(--js-accent);
+  padding: 4px 26px 2px 22px;
+  clip-path: inset(0 0 0 100%);
+  transition: clip-path var(--js-out) var(--js-ease-out);
+}
+.md-band .txt {
+  color: var(--js-night); font-size: 44px; line-height: 58px; font-weight: 600;
+  transform: translateX(30px); opacity: 0;
+  transition: transform var(--js-out) var(--js-ease-out), opacity var(--js-out) linear;
+}
+.md.is-in .md-band { clip-path: inset(0 0 0 0); transition: clip-path var(--js-in) var(--js-ease-in); }
+.md.is-in .md-tag { clip-path: inset(0 0 0 0); transition: clip-path var(--js-in) var(--js-ease-in) 140ms; }
+.md.is-in .md-band .txt { transform: none; opacity: 1;
+  transition: transform var(--js-in) var(--js-ease-in) 120ms, opacity 200ms linear 120ms; }
+
+/* ==========================================================================
+   4. DIRECT — boîte rouge
+   ========================================================================== */
+.direct {
+  left: var(--direct-left); top: var(--direct-top);
+  display: flex; align-items: center; gap: 14px;
+  background: var(--js-red); padding: 4px 26px 2px 22px; height: 64px; box-sizing: border-box;
+  font-size: 44px; line-height: 1; font-weight: 800; letter-spacing: 3px; text-transform: uppercase;
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path var(--js-out) var(--js-ease-out);
+}
+.direct-dot {
+  width: 16px; height: 16px; border-radius: 50%; background: var(--js-white); flex: none;
+  animation: js-pulse 1.6s ease-in-out infinite;
+}
+.direct.is-in { clip-path: inset(0 0 0 0); transition: clip-path 340ms var(--js-ease-in); }
+@keyframes js-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+
+/* ==========================================================================
+   5. HORLOGE — HH:MM
+   ========================================================================== */
+.clock {
+  right: var(--clock-right); bottom: var(--clock-bottom);
+  height: var(--clock-height); min-width: 200px; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--js-night); border-top: 6px solid var(--js-accent);
+  padding: 0 28px;
+  font-size: 66px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 1px;
+  clip-path: inset(0 0 0 100%);
+  transition: clip-path var(--js-out) var(--js-ease-out);
+}
+.clock.is-in { clip-path: inset(0 0 0 0); transition: clip-path var(--js-in) var(--js-ease-in); }
+.clock .sep { display: inline-block; width: .32em; text-align: center; position: relative; top: -.06em; }
+.clock.blink .sep.off { opacity: .15; }
+
+/* ==========================================================================
+   6. LOGO
+   ========================================================================== */
+.logo {
+  right: var(--logo-right); top: var(--logo-top);
+  opacity: 0; transform: translateY(-14px);
+  transition: opacity var(--js-out) linear, transform var(--js-out) var(--js-ease-out);
+}
+.logo img { display: block; max-width: var(--logo-max-width); max-height: var(--logo-max-height); }
+.logo.is-in { opacity: 1; transform: none;
+  transition: opacity var(--js-in) linear, transform var(--js-in) var(--js-ease-in); }
+
+/* ==========================================================================
+   Indicateur de connexion (uniquement avec ?debug=1, jamais à l'antenne)
+   ========================================================================== */
+.js-debug {
+  position: fixed; left: 12px; top: 12px; z-index: 99;
+  font: 600 20px/1.3 var(--js-font); padding: 4px 10px;
+  background: rgba(16, 24, 39, .85); color: #fff; border-left: 6px solid #9ca3af;
+}
+.js-debug[data-status="ok"] { border-left-color: #22c55e; }
+.js-debug[data-status="error"] { border-left-color: var(--js-red); }
+.js-debug[data-status="demo"] { border-left-color: #f59e0b; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div data-for="intervenant" class="ov lt" aria-live="polite">
+    <div class="lt-accent"></div>
+    <div class="lt-body">
+      <div class="lt-name"><span class="txt"></span></div>
+      <div class="lt-role is-empty"><span class="txt"></span></div>
+    </div>
+  </div>
+  <div data-for="sujet" class="ov sujet" aria-live="polite">
+    <div class="sujet-tag"></div>
+    <div class="sujet-band"><span class="txt"></span></div>
+  </div>
+  <div data-for="media" class="ov md" aria-live="polite">
+    <div class="md-tag"></div>
+    <div class="md-band"><span class="txt"></span></div>
+  </div>
+  <div data-for="direct" class="ov direct"><span class="direct-dot"></span><span class="txt">Direct</span></div>
+  <div data-for="horloge" class="ov clock"><span class="hh">00</span><span class="sep">:</span><span class="mm">00</span><span class="sec" hidden><span class="sep">:</span><span class="ss">00</span></span></div>
+  <div data-for="logo" class="ov logo"><img alt="Logo"></div>
+</div>
+<script>
+/*
+ * Configuration des overlays JustStream.
+ *
+ * Ce fichier est chargé par chaque overlay et par preview.html.
+ * Toutes les valeurs peuvent aussi être remplacées pour UNE source OBS par un
+ * paramètre d'URL (voir README) : ex. intervenant.html?api=http://10.1.1.94/...
+ */
+window.JUSTSTREAM_OVERLAY_CONFIG = {
+  /*
+   * Adresse de l'API overlay (lecture seule).
+   * - Chemin relatif (défaut) : l'API est servie par le même serveur que les
+   *   overlays, ce qui est le cas si vous copiez tout le dossier sur le Raspberry Pi.
+   *   Il est résolu par rapport à index.html
+   * - Adresse complète : "http://10.1.1.94/overlays/overlay_api.php"
+   *   (obligatoire si les pages sont ouvertes depuis un fichier local du PC OBS).
+   */
+  apiUrl: "overlay_api.php",
+
+  /* Intervalle entre deux lectures de l'API (ms). Une seule requête à la fois. */
+  pollMs: 750,
+  /* Délai maximum d'une requête avant abandon (ms). */
+  timeoutMs: 2500,
+  /* Délai maximum entre deux tentatives quand le serveur ne répond plus (ms). */
+  maxRetryMs: 5000,
+
+  animation: {
+    /* Durée de disparition avant un changement de texte (ms) : doit être >= --js-out du CSS. */
+    outMs: 300,
+    /* Rejouer l'animation d'entrée quand OBS réaffiche la source. */
+    replayOnObsShow: true
+  },
+
+  /* Couleur d'accent selon le thème de la scène (clé = valeur de "themes" dans le JSON). */
+  themeAccents: {
+    red: "#DC2626",
+    blue: "#3B82F6"
+  },
+  /* Appliquer automatiquement le thème de la scène (si elle est connue). */
+  applyTheme: true,
+
+  intervenant: {
+    /* Afficher le nom en majuscules. */
+    uppercase: true,
+    /* Deuxième ligne (fonction, titre…). Vide = ligne masquée. Paramètre d'URL : ?fonction= */
+    role: ""
+  },
+
+  sujet: {
+    /*
+     * Origine du texte du bandeau Sujet :
+     *  "auto"  : nom de la scène DÉDUITE de la vue courante (voir README) ;
+     *  "off"   : bandeau vide tant qu'aucun texte n'est fourni par l'URL.
+     * Dans tous les cas, ?texte=... (texte fixe) et ?scene=N (scène n° N de la
+     * phase courante) sont prioritaires.
+     */
+    mode: "auto",
+    /* Étiquette rouge à gauche du bandeau ("" pour la masquer). Paramètre : ?label= */
+    label: "Sujet"
+  },
+
+  media: {
+    /* Étiquette bleue de la légende ("" pour la masquer). Paramètre : ?label= */
+    label: "Média"
+  },
+
+  direct: {
+    /* Texte de la boîte rouge. Paramètre : ?texte= */
+    text: "Direct"
+  },
+
+  horloge: {
+    /* Afficher les secondes (HH:MM:SS). Paramètre : ?secondes=1 */
+    seconds: false,
+    /* Faire clignoter le séparateur. Paramètre : ?clignote=1 */
+    blink: false
+  },
+
+  logo: {
+    /* Image PNG transparente à afficher (à côté de index.html). Paramètre : ?src= */
+    src: "logo.png"
+  }
+};
+
+/*
+ * JustStream Overlays — noyau commun (JavaScript natif, sans dépendance).
+ *
+ *  - lecture de la configuration (config/config.js + paramètres d'URL) ;
+ *  - interrogation séquentielle de l'API (jamais deux requêtes en même temps),
+ *    avec délai maximum, nouvelle tentative et conservation des dernières
+ *    données valides ;
+ *  - mode démonstration (?demo=1) et pilotage par preview.html (?preview=1),
+ *    sans aucun accès à l'API ;
+ *  - affichage sécurisé : uniquement textContent, jamais innerHTML ;
+ *  - animations : rejouées seulement si le contenu affiché change réellement ;
+ *  - événements OBS (obsSourceVisibleChanged).
+ */
+(function () {
+  "use strict";
+
+  var DEFAULTS = {
+    apiUrl: "overlay_api.php",
+    pollMs: 750,
+    timeoutMs: 2500,
+    maxRetryMs: 5000,
+    animation: { outMs: 300, replayOnObsShow: true },
+    themeAccents: { red: "#DC2626", blue: "#3B82F6" },
+    applyTheme: true,
+    intervenant: { uppercase: true, role: "" },
+    sujet: { mode: "auto", label: "Sujet" },
+    media: { label: "Média" },
+    direct: { text: "Direct" },
+    horloge: { seconds: false, blink: false },
+    logo: { src: "logo.png" }
+  };
+
+  function merge(base, extra) {
+    var out = {};
+    var k;
+    for (k in base) { if (Object.prototype.hasOwnProperty.call(base, k)) out[k] = base[k]; }
+    if (!extra || typeof extra !== "object") return out;
+    for (k in extra) {
+      if (!Object.prototype.hasOwnProperty.call(extra, k)) continue;
+      var v = extra[k];
+      if (v && typeof v === "object" && !Array.isArray(v) && base[k] && typeof base[k] === "object") {
+        out[k] = merge(base[k], v);
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  var cfg = merge(DEFAULTS, window.JUSTSTREAM_OVERLAY_CONFIG);
+  var params = new URLSearchParams(window.location.search);
+
+  /* ------------------------------------------------------------------ outils */
+  function param(name, def) {
+    return params.has(name) ? params.get(name) : def;
+  }
+  function flag(name, def) {
+    if (!params.has(name)) return def;
+    var v = String(params.get(name)).toLowerCase();
+    return !(v === "0" || v === "false" || v === "non" || v === "off" || v === "no");
+  }
+  function num(name, def, min, max) {
+    var n = Number(param(name, def));
+    if (!isFinite(n)) n = def;
+    return Math.min(max, Math.max(min, n));
+  }
+  /* Convertit n'importe quelle valeur reçue en texte sûr (affiché via textContent). */
+  function str(v, max) {
+    if (typeof v === "number" && isFinite(v)) v = String(v);
+    if (typeof v !== "string") return "";
+    v = v.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim();
+    var lim = max || 200;
+    return v.length > lim ? v.slice(0, lim) : v;
+  }
+  function obj(v) { return v && typeof v === "object" && !Array.isArray(v) ? v : null; }
+
+  /* ------------------------------------------------------------------ données */
+  /* Données fictives du mode démonstration (jamais envoyées au serveur). */
+  var DEMO = {
+    ok: true, api: "juststream-overlay", version: 1, demo: true,
+    stream: { name: "demo", source: "demo" },
+    phase: { id: "p01", file: "phase_1.json", source: "demo", valid: true },
+    view: { name: "intv1_media", source: "demo" },
+    speaker: { name: "Momo", color: "336699", box: 1 },
+    media: { selected: true, file: "pdf.pdf", name: "bouton", legend: "Bouton du Stream Deck",
+             page: 3, in_phase: true, source: "demo" },
+    scene: { index: 1, name: "Présentation de JustStream", view: "intv1_media", media: "bouton",
+             theme: "red", source: "demo" },
+    scenes: [
+      { index: 1, name: "Présentation de JustStream", view: "intv1_media", media: "bouton", theme: "red" },
+      { index: 2, name: "Questions du public", view: "intv1_only", media: "", theme: "blue" }
+    ],
+    themes: ["red", "blue"],
+    theme: "red",
+    warnings: []
+  };
+
+  /* Vérifie la forme générale d'une réponse de l'API overlay. */
+  function isValidPayload(d) {
+    return !!(obj(d) && d.api === "juststream-overlay" && d.ok !== false);
+  }
+
+  /* Texte du bandeau Sujet (voir README) : ?texte > ?scene=N > scène déduite. */
+  function subjectText(d) {
+    if (params.has("texte")) return str(params.get("texte"), 160);
+    if (params.has("scene")) {
+      var n = parseInt(params.get("scene"), 10);
+      var list = d && Array.isArray(d.scenes) ? d.scenes : [];
+      for (var i = 0; i < list.length; i++) {
+        if (obj(list[i]) && list[i].index === n) return str(list[i].name, 160);
+      }
+      return "";
+    }
+    var mode = String(param("mode", cfg.sujet.mode));
+    if (mode === "off") return "";
+    var sc = d && obj(d.scene);
+    return sc ? str(sc.name, 160) : "";
+  }
+
+  /* Thème courant : ?theme > scène choisie par ?scene > thème déduit. */
+  function themeName(d) {
+    if (params.has("theme")) return str(params.get("theme"), 40);
+    if (!d) return "";
+    if (params.has("scene") && Array.isArray(d.scenes)) {
+      var n = parseInt(params.get("scene"), 10);
+      for (var i = 0; i < d.scenes.length; i++) {
+        if (obj(d.scenes[i]) && d.scenes[i].index === n) return str(d.scenes[i].theme, 40);
+      }
+    }
+    return str(d.theme, 40);
+  }
+
+  function applyTheme(d) {
+    if (!cfg.applyTheme && !params.has("theme")) return;
+    var t = themeName(d);
+    var map = obj(cfg.themeAccents) || {};
+    var color = Object.prototype.hasOwnProperty.call(map, t) ? String(map[t]) : "";
+    if (!/^#[0-9a-fA-F]{3,8}$/.test(color)) color = "";
+    var root = document.documentElement;
+    if (color) root.style.setProperty("--js-accent", color);
+    else root.style.removeProperty("--js-accent");
+    root.setAttribute("data-theme", color ? t : "");
+  }
+
+  /* ------------------------------------------------------------------ requêtes */
+  var stats = { requests: 0, inflight: 0, maxInflight: 0, errors: 0, lastOk: 0 };
+
+  function resolveApiUrl() {
+    var raw = param("api", cfg.apiUrl);
+    try {
+      var u = new URL(raw, window.location.href);
+      if (u.protocol !== "http:" && u.protocol !== "https:" && u.protocol !== "file:") return null;
+      return u.href;
+    } catch (e) { return null; }
+  }
+
+  /*
+   * Interrogation séquentielle : la requête suivante n'est programmée qu'une
+   * fois la précédente terminée. En cas d'échec, les dernières données valides
+   * restent affichées et l'intervalle s'allonge progressivement (maxRetryMs).
+   */
+  function Poller(url, onData, onStatus) {
+    var stopped = false, timer = null, fails = 0;
+    var every = num("poll", cfg.pollMs, 250, 10000);
+    var timeout = Math.max(500, Number(cfg.timeoutMs) || 2500);
+    var maxRetry = Math.max(every, Number(cfg.maxRetryMs) || 5000);
+
+    function schedule() {
+      if (stopped) return;
+      var delay = fails ? Math.min(maxRetry, every * Math.pow(2, Math.min(fails, 5))) : every;
+      timer = setTimeout(tick, delay);
+    }
+
+    function tick() {
+      timer = null;
+      if (stopped) return;
+      var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      var killer = setTimeout(function () { if (ctrl) ctrl.abort(); }, timeout);
+      stats.requests++;
+      stats.inflight++;
+      stats.maxInflight = Math.max(stats.maxInflight, stats.inflight);
+      var sep = url.indexOf("?") >= 0 ? "&" : "?";
+      fetch(url + sep + "_=" + Date.now(), {
+        method: "GET", cache: "no-store", credentials: "omit",
+        signal: ctrl ? ctrl.signal : undefined
+      }).then(function (r) {
+        return r.text().then(function (t) {
+          if (t.length > 1000000) throw new Error("Réponse trop volumineuse");
+          var d;
+          try { d = JSON.parse(t); } catch (e) { throw new Error("Réponse non JSON (HTTP " + r.status + ")"); }
+          if (!obj(d) || d.api !== "juststream-overlay") throw new Error("Réponse inattendue (HTTP " + r.status + ")");
+          if (d.ok === false) throw new Error(str(d.error) || "API indisponible");
+          return d;
+        });
+      }).then(function (d) {
+        fails = 0;
+        stats.lastOk = Date.now();
+        onData(d);
+        onStatus("ok", "");
+      }).catch(function (e) {
+        fails++;
+        stats.errors++;
+        onStatus("error", e && e.name === "AbortError" ? "Délai dépassé" : String(e && e.message || e));
+      }).then(function () {
+        clearTimeout(killer);
+        stats.inflight--;
+        schedule();
+      });
+    }
+
+    tick();
+    return { stop: function () { stopped = true; if (timer) clearTimeout(timer); } };
+  }
+
+  /* ------------------------------------------------------------------ affichage */
+  /*
+   * Présentateur d'un élément animé : n'agit que si la « clé » du contenu
+   * change. Texte différent pendant l'affichage -> sortie, mise à jour, entrée.
+   */
+  function Presenter(root, apply) {
+    var shown = false, key = null, token = 0;
+    var outMs = Math.max(0, Number(cfg.animation.outMs) || 300);
+
+    function show() {
+      if (root.classList.contains("no-anim")) root.classList.remove("no-anim");
+      void root.offsetWidth;                // relance propre de la transition
+      root.classList.add("is-in");
+      shown = true;
+    }
+    function hide() {
+      root.classList.remove("is-in");
+      shown = false;
+    }
+
+    return {
+      update: function (vm) {
+        var k = JSON.stringify(vm);
+        if (k === key) return false;        // contenu identique : rien ne bouge
+        key = k;
+        var my = ++token;
+        if (!vm.visible) { hide(); return true; }
+        if (shown) {
+          hide();
+          setTimeout(function () {
+            if (my !== token) return;
+            apply(vm);
+            show();
+          }, outMs);
+        } else {
+          apply(vm);
+          show();
+        }
+        return true;
+      },
+      /* OBS vient de réafficher la source : rejouer l'entrée si l'élément est visible. */
+      replay: function () {
+        if (!shown) return;
+        root.classList.add("no-anim");
+        root.classList.remove("is-in");
+        void root.offsetWidth;
+        show();
+      },
+      isShown: function () { return shown; }
+    };
+  }
+
+  /* Réduit la taille du texte pour qu'il tienne dans son conteneur. */
+  function fitText(el, minPx) {
+    el.style.fontSize = "";
+    var size = parseFloat(window.getComputedStyle(el).fontSize) || 40;
+    var min = minPx || Math.round(size * 0.6);
+    var guard = 40;
+    while (el.scrollWidth > el.clientWidth + 1 && size > min && guard-- > 0) {
+      size -= 2;
+      el.style.fontSize = size + "px";
+    }
+  }
+
+  function setText(el, text) {
+    if (el.textContent !== text) el.textContent = text;   // jamais innerHTML
+  }
+
+  /* ------------------------------------------------------------------ OBS / aperçu */
+  var visibilityHandlers = [];
+  function onObsShow(fn) { visibilityHandlers.push(fn); }
+  function obsVisible(visible) {
+    if (!visible || !cfg.animation.replayOnObsShow) return;
+    visibilityHandlers.forEach(function (fn) { try { fn(); } catch (e) { /* ignoré */ } });
+  }
+  window.addEventListener("obsSourceVisibleChanged", function (e) { obsVisible(!!(e && e.detail)); });
+
+  var debugEl = null;
+  function status(kind, msg) {
+    document.documentElement.setAttribute("data-js-status", kind);
+    if (!flag("debug", false)) return;
+    if (!debugEl) {
+      debugEl = document.createElement("div");
+      debugEl.className = "js-debug";
+      document.body.appendChild(debugEl);
+    }
+    debugEl.setAttribute("data-status", kind);
+    var label = kind === "ok" ? "API connectée" : kind === "demo" ? "Mode démonstration"
+      : kind === "preview" ? "Aperçu" : "API injoignable : " + msg + " — dernières données conservées";
+    setText(debugEl, label);
+  }
+
+  /*
+   * Démarre un overlay.
+   *   render(data) : appelé avec des données valides (API, démo ou aperçu).
+   *   needsData    : false pour les overlays sans données (Direct, Horloge, Logo).
+   */
+  /* Attend les polices du système (mesure correcte des textes), 1,5 s maximum. */
+  var fontsReady = Promise.race([
+    document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(),
+    new Promise(function (res) { setTimeout(res, 1500); })
+  ]);
+
+  function start(opts) {
+    fontsReady.then(function () { startNow(opts); });
+  }
+
+  /* Plusieurs overlays peuvent partager la même page : une seule source de données. */
+  var renderers = [], last = null, previewReady = false, sourceStarted = false;
+
+  function handle(d) {
+    last = d;
+    applyTheme(d);
+    renderers.forEach(function (r) {
+      try { r(d); } catch (e) { if (window.console) console.error(e); }
+    });
+  }
+
+  function setupPreview() {
+    if (previewReady) return;
+    previewReady = true;
+    status("preview", "");
+    window.addEventListener("message", function (ev) {
+      if (ev.source !== window.parent) return;          // seul preview.html parent est écouté
+      var m = obj(ev.data);
+      if (!m || m.channel !== "juststream-overlay") return;
+      if (m.type === "data" && isValidPayload(m.data)) handle(m.data);
+      if (m.type === "visible") obsVisible(!!m.visible);
+    });
+    try { window.parent.postMessage({ channel: "juststream-overlay", type: "ready" }, "*"); } catch (e) { /* ignoré */ }
+  }
+
+  function startNow(opts) {
+    var inPreview = flag("preview", false) && window.parent !== window;
+    if (inPreview) setupPreview();
+
+    if (opts.needsData === false) {
+      try { opts.render(null); } catch (e) { if (window.console) console.error(e); }
+      if (!inPreview && !sourceStarted) status("ok", "");
+      return;
+    }
+
+    renderers.push(opts.render);
+    if (last) { try { opts.render(last); } catch (e) { /* ignoré */ } }
+    if (inPreview || sourceStarted) return;
+    sourceStarted = true;
+
+    if (flag("demo", false)) {
+      status("demo", "");
+      handle(DEMO);
+      return;
+    }
+    var url = resolveApiUrl();
+    if (!url) { status("error", "adresse d'API invalide"); return; }
+    Poller(url, handle, status);
+  }
+
+  window.JustStreamOverlay = {
+    config: cfg, param: param, flag: flag, num: num, str: str, obj: obj,
+    DEMO: DEMO, isValidPayload: isValidPayload, subjectText: subjectText, themeName: themeName,
+    Poller: Poller, Presenter: Presenter, fitText: fitText, setText: setText,
+    onObsShow: onObsShow, start: start, stats: stats, resolveApiUrl: resolveApiUrl
+  };
+})();
+
+/*
+ * JustStream Overlays — comportement de chaque overlay.
+ * La page choisit son overlay avec <body data-overlay="...">.
+ */
+(function () {
+  "use strict";
+  var J = window.JustStreamOverlay;
+  var cfg = J.config;
+  var $ = function (sel) { return document.querySelector(sel); };
+
+  var overlays = {
+    /* 1. Intervenant : intv1.name de la phase courante. */
+    intervenant: function () {
+      var root = $(".lt"), name = $(".lt-name .txt"), roleBox = $(".lt-role"), role = $(".lt-role .txt");
+      if (!J.flag("majuscules", cfg.intervenant.uppercase)) root.classList.add("keep-case");
+      var p = J.Presenter(root, function (vm) {
+        J.setText(name, vm.name);
+        J.setText(role, vm.role);
+        roleBox.classList.toggle("is-empty", !vm.role);
+        J.fitText(name, 40);
+        if (vm.role) J.fitText(role, 24);
+      });
+      J.onObsShow(p.replay);
+      J.start({ render: function (d) {
+        var sp = J.obj(d && d.speaker);
+        var n = sp ? J.str(sp.name, 80) : "";
+        p.update({ visible: n !== "", name: n, role: J.str(J.param("fonction", cfg.intervenant.role), 80) });
+      } });
+    },
+
+    /* 2. Sujet : ?texte, ?scene=N ou scène déduite de la vue courante. */
+    sujet: function () {
+      var root = $(".sujet"), txt = $(".sujet-band .txt"), tag = $(".sujet-tag");
+      var label = J.str(J.param("label", cfg.sujet.label), 30);
+      J.setText(tag, label);
+      tag.classList.toggle("is-empty", !label);
+      var p = J.Presenter(root, function (vm) { J.setText(txt, vm.text); J.fitText(txt, 40); });
+      J.onObsShow(p.replay);
+      J.start({ render: function (d) {
+        var t = J.subjectText(d);
+        p.update({ visible: t !== "", text: t });
+      } });
+    },
+
+    /* 3. Média : légende du média sélectionné ; masqué sans média. */
+    media: function () {
+      var root = $(".md"), txt = $(".md-band .txt"), tag = $(".md-tag");
+      var label = J.str(J.param("label", cfg.media.label), 30);
+      J.setText(tag, label);
+      tag.classList.toggle("is-empty", !label);
+      var p = J.Presenter(root, function (vm) { J.setText(txt, vm.legend); J.fitText(txt, 30); });
+      J.onObsShow(p.replay);
+      J.start({ render: function (d) {
+        var m = J.obj(d && d.media);
+        var legend = m && m.selected === true ? J.str(m.legend, 160) : "";
+        p.update({ visible: legend !== "", legend: legend });
+      } });
+    },
+
+    /* 4. Direct : boîte rouge, visibilité pilotée par OBS / Companion. */
+    direct: function () {
+      var root = $(".direct");
+      J.setText($(".direct .txt"), J.str(J.param("texte", cfg.direct.text), 24));
+      var p = J.Presenter(root, function () {});
+      J.onObsShow(p.replay);
+      J.start({ needsData: false, render: function () { p.update({ visible: true }); } });
+    },
+
+    /* 5. Horloge : heure locale du PC qui affiche l'overlay. */
+    horloge: function () {
+      var root = $(".clock"), hh = $(".clock .hh"), mm = $(".clock .mm"), ss = $(".clock .ss");
+      var seps = document.querySelectorAll(".clock .sep");
+      var withSec = J.flag("secondes", cfg.horloge.seconds);
+      var blink = J.flag("clignote", cfg.horloge.blink);
+      root.classList.toggle("blink", blink);
+      document.querySelectorAll(".clock .sec").forEach(function (el) { el.hidden = !withSec; });
+      var two = function (n) { return (n < 10 ? "0" : "") + n; };
+      function tick() {
+        var d = new Date();
+        J.setText(hh, two(d.getHours()));
+        J.setText(mm, two(d.getMinutes()));
+        if (withSec) J.setText(ss, two(d.getSeconds()));
+        if (blink) seps.forEach(function (s) { s.classList.toggle("off", d.getSeconds() % 2 === 1); });
+        root.setAttribute("data-time", hh.textContent + ":" + mm.textContent);
+        setTimeout(tick, 1000 - (Date.now() % 1000) + 5);   // aligné sur la seconde
+      }
+      var p = J.Presenter(root, function () {});
+      J.onObsShow(p.replay);
+      tick();
+      J.start({ needsData: false, render: function () { p.update({ visible: true }); } });
+    },
+
+    /* 6. Logo : PNG transparent remplaçable (logo.png ou ?src=). */
+    logo: function () {
+      var root = $(".logo"), img = $(".logo img");
+      var src = String(J.param("src", cfg.logo.src) || "");
+      // Seulement une image : chemin relatif, http(s) ou data:image
+      var okSrc = /^(https?:\/\/|data:image\/(png|jpeg|gif|webp|svg\+xml);|[A-Za-z0-9_.\/-])/i.test(src)
+        && !/^javascript:/i.test(src);
+      var p = J.Presenter(root, function () {});
+      J.onObsShow(p.replay);
+      img.addEventListener("load", function () {
+        J.start({ needsData: false, render: function () { p.update({ visible: true }); } });
+      });
+      img.addEventListener("error", function () { root.setAttribute("data-error", "logo introuvable"); });
+      if (okSrc) img.src = src; else root.setAttribute("data-error", "adresse de logo refusée");
+    }
+  };
+
+  /* ?type=intervenant|sujet|media|direct|horloge|logo ; sans type : tous. */
+  var which = J.param("type", "tout");
+  var list = Object.prototype.hasOwnProperty.call(overlays, which) ? [which] : Object.keys(overlays);
+  document.body.setAttribute("data-overlay", list.length === 1 ? which : "tout");
+  document.querySelectorAll(".stage > [data-for]").forEach(function (el) {
+    if (list.indexOf(el.getAttribute("data-for")) < 0) el.parentNode.removeChild(el);
+  });
+  list.forEach(function (k) { overlays[k](); });
+})();
+</script>
+</body>
+</html>

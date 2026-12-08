@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JustStream — Prompteur</title>
+<style>
+/* ==========================================================================
+   JustStream — Prompteur (bandeau défilant)
+   Valeurs par défaut ; elles sont remplacées par la section "display" de
+   la configuration en tête de prompteur_api.php, puis par les paramètres d'URL.
+   ========================================================================== */
+
+:root {
+  --pr-height: 60px;                 /* hauteur du bandeau */
+  --pr-font-size: 28px;              /* taille du texte */
+  --pr-font-weight: 600;
+  --pr-color: #FFFFFF;               /* couleur du texte */
+  --pr-bg: rgba(0, 0, 0, 0.6);       /* fond noir semi-transparent */
+  --pr-fade: 48px;                   /* fondu du texte sur les bords */
+  --pr-anim: 300ms;                  /* apparition / disparition */
+  --pr-font: "Bahnschrift SemiCondensed", "Bahnschrift", "Roboto Condensed",
+             "Arial Narrow", "Liberation Sans Narrow", sans-serif;
+}
+
+/* Page entièrement transparente : seul le bandeau est visible dans OBS. */
+html, body {
+  margin: 0; padding: 0;
+  width: 100%; height: 100%;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+.band {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  height: var(--pr-height);
+  background: var(--pr-bg);
+  opacity: 0;
+  transform: translateY(25%);
+  transition: opacity var(--pr-anim) ease, transform var(--pr-anim) cubic-bezier(.2, .8, .2, 1);
+  pointer-events: none;
+}
+.band.pos-top { top: 0; bottom: auto; transform: translateY(-25%); }
+.band.pos-center { top: 50%; bottom: auto; margin-top: calc(var(--pr-height) / -2); transform: none; }
+.band.is-shown { opacity: 1; transform: none; }
+
+.track {
+  position: absolute; inset: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--pr-fade),
+                                      #000 calc(100% - var(--pr-fade)), transparent 100%);
+          mask-image: linear-gradient(to right, transparent 0, #000 var(--pr-fade),
+                                      #000 calc(100% - var(--pr-fade)), transparent 100%);
+}
+
+.text {
+  position: absolute; left: 0; top: 0;
+  height: var(--pr-height);
+  line-height: var(--pr-height);
+  white-space: pre;                  /* une seule ligne, espaces conservés */
+  font-family: var(--pr-font);
+  font-size: var(--pr-font-size);
+  font-weight: var(--pr-font-weight);
+  letter-spacing: .2px;
+  color: var(--pr-color);
+  will-change: transform;
+  transform: translate3d(100vw, 0, 0);
+  transition: opacity 160ms linear;
+  -webkit-font-smoothing: antialiased;
+}
+.text.is-swapping { opacity: 0; }
+
+/* Indicateur de connexion (seulement avec ?debug=1, jamais à l'antenne). */
+.pr-debug {
+  position: fixed; right: 6px; top: 4px; z-index: 9;
+  font: 600 13px/1.2 var(--pr-font); padding: 2px 6px;
+  background: rgba(16, 24, 39, .9); color: #fff; border-left: 4px solid #9ca3af;
+}
+.pr-debug[data-status="ok"] { border-left-color: #22c55e; }
+.pr-debug[data-status="error"] { border-left-color: #DC2626; }
+.pr-debug[data-status="demo"] { border-left-color: #f59e0b; }
+</style>
+</head>
+<body>
+<div id="band" class="band"><div class="track"><span id="text" class="text"></span></div></div>
+<script>
+/*
+ * JustStream — Prompteur : bandeau de texte défilant pour OBS.
+ * JavaScript natif, sans dépendance.
+ *
+ * Modes :
+ *   index.html               production : lit prompteur_api.php (GET, lecture seule)
+ *   index.html?demo=1        démonstration autonome, aucune requête réseau
+ *   index.html?preview=1     piloté par preview.html (postMessage), aucune requête réseau
+ *
+ * Paramètres d'URL d'affichage (prioritaires sur la configuration de prompteur_api.php) :
+ *   taille=28  hauteur=60  couleur=FFFFFF  fond=000000  opacite=0.6  graisse=600
+ *   fondu=48  position=bottom|top|center  api=<adresse>  poll=400  debug=1
+ */
+(function () {
+  "use strict";
+
+  var params = new URLSearchParams(window.location.search);
+  var band = document.getElementById("band");
+  var textEl = document.getElementById("text");
+  var root = document.documentElement;
+
+  function has(n) { return params.has(n); }
+  function flag(n) {
+    if (!has(n)) return false;
+    var v = String(params.get(n)).toLowerCase();
+    return !(v === "0" || v === "false" || v === "non" || v === "off");
+  }
+  function obj(v) { return v && typeof v === "object" && !Array.isArray(v) ? v : null; }
+  function str(v, max) {
+    if (typeof v !== "string") return "";
+    v = v.replace(/[\u0000-\u001F\u007F\u2028\u2029]+/g, " ");
+    return v.length > (max || 20000) ? v.slice(0, max || 20000) : v;
+  }
+  function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+
+  /* ================================================================ affichage */
+  var display = {
+    height: 60, font_size: 28, font_weight: 600, text_color: "#FFFFFF",
+    background_color: "#000000", background_opacity: 0.6, edge_fade: 48,
+    position: "bottom", hide_animation_ms: 300, scroll_when_hidden: false
+  };
+  var displayKey = "";
+
+  function hexColor(v) {
+    v = String(v || "").replace(/^#/, "");
+    return /^[0-9a-fA-F]{6}$/.test(v) ? "#" + v.toUpperCase() : null;
+  }
+  function rgba(hex, a) {
+    var n = parseInt(hex.slice(1), 16);
+    return "rgba(" + (n >> 16 & 255) + ", " + (n >> 8 & 255) + ", " + (n & 255) + ", " + a + ")";
+  }
+
+  /* Fusionne : valeurs du serveur, puis paramètres d'URL. */
+  function applyDisplay(fromServer) {
+    var d = {}, k;
+    for (k in display) d[k] = display[k];
+    var s = obj(fromServer);
+    if (s) for (k in d) if (Object.prototype.hasOwnProperty.call(s, k)) d[k] = s[k];
+    var num = function (name, key, min, max) {
+      if (!has(name)) return;
+      var n = Number(params.get(name));
+      if (isFinite(n)) d[key] = clamp(n, min, max);
+    };
+    num("taille", "font_size", 10, 200);
+    num("hauteur", "height", 20, 400);
+    num("opacite", "background_opacity", 0, 1);
+    num("fondu", "edge_fade", 0, 400);
+    num("graisse", "font_weight", 500, 600);
+    if (has("couleur") && hexColor(params.get("couleur"))) d.text_color = params.get("couleur");
+    if (has("fond") && hexColor(params.get("fond"))) d.background_color = params.get("fond");
+    if (has("position") && /^(bottom|top|center)$/.test(params.get("position"))) d.position = params.get("position");
+
+    var color = hexColor(d.text_color) || "#FFFFFF";
+    var bg = hexColor(d.background_color) || "#000000";
+    var op = clamp(Number(d.background_opacity), 0, 1);
+    if (!isFinite(op)) op = 0.6;
+    var key = [d.height, d.font_size, d.font_weight, color, bg, op, d.edge_fade, d.position, d.hide_animation_ms].join("|");
+    display = d;
+    if (key === displayKey) return;          // rien n'a changé : aucune mise en page
+    displayKey = key;
+    root.style.setProperty("--pr-height", clamp(Number(d.height) || 60, 20, 400) + "px");
+    root.style.setProperty("--pr-font-size", clamp(Number(d.font_size) || 28, 10, 200) + "px");
+    root.style.setProperty("--pr-font-weight", Number(d.font_weight) >= 600 ? "600" : "500");
+    root.style.setProperty("--pr-color", color);
+    root.style.setProperty("--pr-bg", rgba(bg, op));
+    root.style.setProperty("--pr-fade", clamp(Number(d.edge_fade) || 0, 0, 400) + "px");
+    root.style.setProperty("--pr-anim", clamp(Number(d.hide_animation_ms) || 0, 0, 3000) + "ms");
+    band.classList.toggle("pos-top", d.position === "top");
+    band.classList.toggle("pos-center", d.position === "center");
+    measure();
+  }
+
+  /* ================================================================ moteur de défilement */
+  var engine = {
+    x: 0,            // position du début du texte (px, depuis le bord gauche)
+    v: 120,          // vitesse actuelle (px/s)
+    target: 120,     // vitesse demandée
+    playing: true,
+    shown: false,
+    textW: 0,
+    viewW: window.innerWidth || 1920,
+    last: 0,
+    frames: 0
+  };
+
+  function measure() {
+    engine.viewW = band.clientWidth || window.innerWidth || 1920;
+    engine.textW = textEl.getBoundingClientRect().width || textEl.scrollWidth || 0;
+  }
+
+  function place() {
+    textEl.style.transform = "translate3d(" + engine.x.toFixed(2) + "px, 0, 0)";
+  }
+
+  /* Le texte repart du bord droit (il entre par la droite). */
+  function restart() {
+    measure();
+    engine.x = engine.viewW;
+    place();
+  }
+
+  function moving() {
+    return engine.playing && (engine.shown || display.scroll_when_hidden) && engine.textW > 0;
+  }
+
+  function frame(t) {
+    var dt = engine.last ? (t - engine.last) / 1000 : 0;
+    engine.last = t;
+    // Un onglet ou une source mis en veille ne doit pas provoquer de saut.
+    if (dt > 0.1) dt = 0.1;
+    if (moving() && dt > 0) {
+      // Changement de vitesse progressif (~0,3 s) : aucune discontinuité de position.
+      engine.v += (engine.target - engine.v) * Math.min(1, dt * 8);
+      if (Math.abs(engine.target - engine.v) < 0.05) engine.v = engine.target;
+      engine.x -= engine.v * dt;
+      // Le texte a entièrement quitté l'écran par la gauche : il recommence à droite.
+      if (engine.x + engine.textW < 0) engine.x = engine.viewW;
+      place();
+      engine.frames++;
+    }
+    window.requestAnimationFrame(frame);
+  }
+
+  window.addEventListener("resize", function () {
+    var oldW = engine.viewW;
+    measure();
+    if (engine.x >= oldW) engine.x = engine.viewW;
+    place();
+  });
+
+  /* ================================================================ application des données */
+  var current = { text: null, hash: null, restartToken: null, reloadToken: null, visible: true };
+  var swapTimer = null;
+
+  function setText(text) {
+    var apply = function () {
+      textEl.textContent = text;                 // jamais innerHTML
+      textEl.classList.remove("is-swapping");
+      restart();
+    };
+    clearTimeout(swapTimer);
+    if (engine.shown && current.text) {
+      // Texte réellement modifié : sortie en fondu, puis le nouveau texte entre par la droite.
+      textEl.classList.add("is-swapping");
+      swapTimer = setTimeout(apply, 170);
+    } else {
+      apply();
+    }
+  }
+
+  function setShown(shown) {
+    if (shown === engine.shown) return;
+    engine.shown = shown;
+    band.classList.toggle("is-shown", shown);
+    engine.last = 0;
+  }
+
+  /*
+   * d : réponse de prompteur_get_state (ou message de preview.html).
+   * N'agit que sur ce qui a réellement changé : une actualisation identique
+   * ne touche ni au texte ni à sa position.
+   */
+  function apply(d) {
+    var st = obj(d.state) || {};
+    var content = obj(d.content) || {};
+    applyDisplay(d.display);
+
+    var text = null, hash = typeof content.text_hash === "string" ? content.text_hash : null;
+    if (content.text_unchanged === true && current.text !== null && hash === current.hash) {
+      text = current.text;
+    } else if (typeof content.text === "string") {
+      text = str(content.text);
+    }
+    if (text === null) return;                  // réponse incomplète : on garde l'existant
+
+    var first = current.text === null;
+    if (text !== current.text) {
+      setText(text);
+    } else if (!first && typeof st.restart_token === "number" && st.restart_token !== current.restartToken) {
+      restart();
+    } else if (!first && typeof st.reload_token === "number" && st.reload_token !== current.reloadToken) {
+      restart();                                // fichier relu : on reprend au début
+    }
+    current.text = text;
+    current.hash = hash;
+    current.restartToken = st.restart_token;
+    current.reloadToken = st.reload_token;
+
+    var speed = Number(st.speed);
+    if (isFinite(speed) && speed > 0) {
+      engine.target = clamp(speed, 1, 2000);
+      if (first) engine.v = engine.target;
+    }
+    if (typeof st.playing === "boolean") {
+      if (st.playing !== engine.playing) engine.last = 0;
+      engine.playing = st.playing;           // la pause fige la position exacte
+    }
+    setShown(st.visible !== false && text !== "");
+  }
+
+  /* ================================================================ état de connexion */
+  var stats = { requests: 0, inflight: 0, maxInflight: 0, errors: 0, mode: "" };
+  var debugEl = null;
+  function status(kind, msg) {
+    root.setAttribute("data-status", kind);
+    if (!flag("debug")) return;
+    if (!debugEl) {
+      debugEl = document.createElement("div");
+      debugEl.className = "pr-debug";
+      document.body.appendChild(debugEl);
+    }
+    debugEl.setAttribute("data-status", kind);
+    debugEl.textContent = kind === "ok" ? "API connectée" : kind === "demo" ? "Démonstration"
+      : kind === "preview" ? "Aperçu" : "API injoignable : " + msg + " — dernier texte conservé";
+  }
+
+  /* ================================================================ lecture de l'API */
+  function apiUrl() {
+    var raw = has("api") ? params.get("api") : "prompteur_api.php";
+    try {
+      var u = new URL(raw, window.location.href);
+      if (!/^(https?|file):$/.test(u.protocol)) return null;
+      return u;
+    } catch (e) { return null; }
+  }
+
+  function poll(base) {
+    var fails = 0;
+    var every = has("poll") ? clamp(Number(params.get("poll")) || 400, 150, 5000) : 400;
+    var serverPoll = null;
+    var forceFull = false;
+
+    function next() {
+      var wait = serverPoll && !has("poll") ? serverPoll : every;
+      if (fails) wait = Math.min(5000, wait * Math.pow(2, Math.min(fails, 4)));
+      setTimeout(tick, wait);
+    }
+
+    function tick() {
+      var u = new URL(base.href);
+      u.searchParams.set("action", "prompteur_get_state");
+      if (current.hash && !forceFull) u.searchParams.set("known", current.hash);
+      u.searchParams.set("_", String(Date.now()));
+      var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      var killer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 2500);
+      stats.requests++;
+      stats.inflight++;
+      stats.maxInflight = Math.max(stats.maxInflight, stats.inflight);
+      fetch(u.href, { cache: "no-store", credentials: "omit", signal: ctrl ? ctrl.signal : undefined })
+        .then(function (r) {
+          return r.text().then(function (t) {
+            if (t.length > 2000000) throw new Error("réponse trop volumineuse");
+            var d;
+            try { d = JSON.parse(t); } catch (e) { throw new Error("réponse non JSON (HTTP " + r.status + ")"); }
+            if (!obj(d) || d.api !== "juststream-prompteur" || d.ok !== true) {
+              throw new Error(obj(d) && typeof d.error === "string" ? d.error : "réponse inattendue");
+            }
+            return d;
+          });
+        })
+        .then(function (d) {
+          var c = obj(d.content) || {};
+          if (c.unavailable) throw new Error(str(c.reason, 200) || "dossier des streams indisponible");
+          // Le serveur ne renvoie pas le texte s'il est inchangé ; s'il manque, on le redemande.
+          if (c.text_unchanged && current.hash !== c.text_hash) { forceFull = true; return; }
+          var st = obj(d.state) || {};
+          forceFull = typeof st.reload_token === "number" && current.reloadToken !== null
+            && st.reload_token !== current.reloadToken && c.text_unchanged === true;
+          if (!forceFull) apply(d);
+          if (typeof d.poll_ms === "number") serverPoll = clamp(d.poll_ms, 150, 5000);
+          fails = 0;
+          status("ok", "");
+        })
+        .catch(function (e) {
+          fails++;
+          stats.errors++;
+          status("error", e && e.name === "AbortError" ? "délai dépassé" : String(e && e.message || e));
+        })
+        .then(function () {
+          clearTimeout(killer);
+          stats.inflight--;
+          next();
+        });
+    }
+    tick();
+  }
+
+  /* ================================================================ démarrage */
+  var DEMO_TEXT = "Bienvenue sur JustStream   •   Ceci est le bandeau du prompteur en mode démonstration   •   " +
+    "Le texte défile de droite à gauche à vitesse constante";
+
+  function demoPayload() {
+    return {
+      state: { visible: true, playing: true, speed: 120, restart_token: 0, reload_token: 0 },
+      content: { text: DEMO_TEXT, text_hash: "demo" },
+      display: null
+    };
+  }
+
+  function boot() {
+    applyDisplay(null);
+    window.requestAnimationFrame(frame);
+    if (flag("preview") && window.parent !== window) {
+      stats.mode = "preview";
+      status("preview", "");
+      window.addEventListener("message", function (ev) {
+        if (ev.source !== window.parent) return;          // seul preview.html est écouté
+        var m = obj(ev.data);
+        if (!m || m.channel !== "juststream-prompteur" || m.type !== "update" || !obj(m.payload)) return;
+        apply(m.payload);
+      });
+      window.parent.postMessage({ channel: "juststream-prompteur", type: "ready" }, "*");
+      return;
+    }
+    if (flag("demo")) {
+      stats.mode = "demo";
+      status("demo", "");
+      apply(demoPayload());
+      return;
+    }
+    stats.mode = "live";
+    var u = apiUrl();
+    if (!u) { status("error", "adresse d'API invalide"); return; }
+    poll(u);
+  }
+
+  /* Outils de diagnostic (tests automatisés, console). */
+  window.Prompteur = {
+    stats: stats,
+    getX: function () { return engine.x; },
+    getSpeed: function () { return engine.v; },
+    getTextWidth: function () { return engine.textW; },
+    isShown: function () { return engine.shown; },
+    isPlaying: function () { return engine.playing; },
+    frames: function () { return engine.frames; }
+  };
+
+  // Attend les polices pour mesurer correctement la largeur du texte (1,5 s max).
+  Promise.race([
+    document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(),
+    new Promise(function (r) { setTimeout(r, 1500); })
+  ]).then(boot);
+})();
+</script>
+</body>
+</html>

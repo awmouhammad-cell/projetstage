@@ -1,0 +1,4 @@
+# Outils de développement : tests et compilation
+-r requirements.txt
+pytest>=7
+pyinstaller>=6.3

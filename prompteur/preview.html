@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JustStream — Prévisualisation du prompteur</title>
+<style>
+  :root { --bg: #0b0f19; --panel: #101827; --line: #1f2a44; --text: #e5e9f2; --muted: #8b95a9;
+          --accent: #2f6bff; --red: #DC2626; --ok: #22c55e; --warn: #f59e0b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  .app { display: grid; grid-template-columns: minmax(0, 1fr) 390px; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 12px 18px;
+    background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; } header .sub { color: var(--muted); }
+  main { padding: 18px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+  .stage-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--line); }
+  .stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+  .stage .bg { position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 45% 35%, #50607f 0%, #27324b 50%, #111827 100%); }
+  .stage .bg.gris { background: #6b7280; }
+  .stage .bg.blanc { background: #f3f4f6; }
+  .stage .bg.damier { background-color: #d1d5db;
+    background-image: linear-gradient(45deg, #9ca3af 25%, transparent 25%, transparent 75%, #9ca3af 75%),
+                      linear-gradient(45deg, #9ca3af 25%, transparent 25%, transparent 75%, #9ca3af 75%);
+    background-size: 64px 64px; background-position: 0 0, 32px 32px; }
+  .person { position: absolute; left: 700px; bottom: 0; width: 520px; height: 760px; }
+  .person .h { position: absolute; left: 170px; top: 60px; width: 180px; height: 220px; border-radius: 50%; background: #c8a48a; }
+  .person .b { position: absolute; left: 30px; top: 300px; width: 460px; height: 520px; border-radius: 200px 200px 0 0; background: #1f2d4d; }
+  .stage iframe { position: absolute; left: 0; width: 1920px; border: 0; background: transparent; }
+  .src-outline { position: absolute; left: 0; width: 1920px; outline: 2px dashed rgba(255,255,255,.35); pointer-events: none; display: none; }
+  .note { color: var(--muted); font-size: 13px; }
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 14px 16px 30px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 18px 0 8px; }
+  h2:first-child { margin-top: 2px; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { flex: 1; padding: 8px; border: 0; background: transparent; color: var(--muted); cursor: pointer; font: inherit; }
+  .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+  .status { display: flex; gap: 8px; align-items: center; margin-top: 10px; padding: 8px 10px; border-radius: 8px;
+    background: #0b1220; border: 1px solid var(--line); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .status[data-s="ok"] .dot { background: var(--ok); } .status[data-s="error"] .dot { background: var(--red); }
+  .status[data-s="demo"] .dot { background: var(--warn); }
+  textarea, input[type=text], input[type=number], select { width: 100%; padding: 7px 9px; border-radius: 7px;
+    border: 1px solid var(--line); background: #0b1220; color: var(--text); font: inherit; }
+  textarea { min-height: 90px; resize: vertical; }
+  .btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+  .btn { padding: 8px 6px; border-radius: 7px; border: 1px solid var(--line); background: #17213a; color: var(--text);
+    cursor: pointer; font: inherit; }
+  .btn:hover { border-color: var(--accent); } .btn.on { background: var(--accent); border-color: var(--accent); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  .row label { color: var(--muted); min-width: 110px; font-size: 13px; }
+  .row input[type=range] { flex: 1; } .row output { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+  .row input[type=color] { width: 44px; height: 30px; border: 1px solid var(--line); background: none; padding: 0; }
+  table.kv { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.kv td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  table.kv td:first-child { color: var(--muted); width: 36%; }
+  ul.warn { margin: 6px 0 0; padding-left: 18px; color: var(--warn); font-size: 12px; }
+  .cmd { font-size: 12px; }
+  .cmd code { display: block; background: #0b1220; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px;
+    margin: 2px 0 6px; overflow-wrap: anywhere; }
+  .cmd b { color: var(--accent); }
+  .hidden { display: none !important; }
+  @media (max-width: 1000px) { .app { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header><h1>Prompteur JustStream</h1><div class="sub">Prévisualisation — sans OBS, sans caméra, sans ATEM</div></header>
+
+  <main>
+    <div class="stage-wrap" id="wrap">
+      <div class="stage" id="stage">
+        <div class="bg" id="bg"></div>
+        <div class="person"><div class="h"></div><div class="b"></div></div>
+        <iframe id="frame" title="Prompteur" src="index.html?preview=1" allowtransparency="true"></iframe>
+        <div class="src-outline" id="outline"></div>
+      </div>
+    </div>
+    <div class="note">
+      La zone 1920 × 1080 simule l'image d'OBS ; le prompteur est une source de 1920 × <span id="hNote">60</span> placée librement.
+      Les commandes de cette page n'existent que dans la prévisualisation : elles n'apparaissent jamais dans la vidéo.
+    </div>
+  </main>
+
+  <aside>
+    <h2>Mode</h2>
+    <div class="seg" id="mode">
+      <button type="button" data-mode="demo" class="on">Démonstration</button>
+      <button type="button" data-mode="live">Production (lecture seule)</button>
+    </div>
+    <div class="status" id="status" data-s="demo"><span class="dot"></span><span id="statusText"></span></div>
+
+    <div id="demoPanel">
+      <h2>Texte</h2>
+      <textarea id="text" maxlength="5000">Bienvenue sur JustStream
+Ceci est le bandeau du prompteur
+Le texte défile de droite à gauche à vitesse constante</textarea>
+      <div class="note">Chaque ligne est séparée par «   •   », comme pour un fichier .txt.</div>
+
+      <h2>Commandes de test</h2>
+      <div class="btns">
+        <button type="button" class="btn" id="b-play">Pause</button>
+        <button type="button" class="btn" id="b-restart">Recommencer</button>
+        <button type="button" class="btn" id="b-visible">Masquer</button>
+        <button type="button" class="btn" id="b-slower">Ralentir</button>
+        <button type="button" class="btn" id="b-faster">Accélérer</button>
+        <button type="button" class="btn" id="b-reload">Recharger</button>
+      </div>
+      <div class="row"><label for="speed">Vitesse</label><input type="range" id="speed" min="20" max="600" step="10" value="120"><output id="speedOut">120 px/s</output></div>
+
+      <h2>Apparence</h2>
+      <div class="row"><label for="size">Taille du texte</label><input type="range" id="size" min="16" max="48" value="28"><output id="sizeOut">28 px</output></div>
+      <div class="row"><label for="height">Hauteur</label><input type="range" id="height" min="36" max="120" value="60"><output id="heightOut">60 px</output></div>
+      <div class="row"><label for="opacity">Opacité du fond</label><input type="range" id="opacity" min="0" max="100" value="60"><output id="opacityOut">60 %</output></div>
+      <div class="row"><label for="color">Couleur du texte</label><input type="color" id="color" value="#ffffff">
+        <label for="bgcolor" style="min-width:0">Fond</label><input type="color" id="bgcolor" value="#000000"></div>
+    </div>
+
+    <div id="livePanel" class="hidden">
+      <h2>État de production</h2>
+      <div class="note">Lecture seule : cette page n'envoie que des requêtes GET (prompteur_get_state) et ne modifie rien.</div>
+      <table class="kv" id="liveTable"></table>
+      <ul class="warn" id="liveWarn"></ul>
+    </div>
+
+    <h2>Placement dans l'image</h2>
+    <div class="row"><label for="place">Position</label>
+      <select id="place"><option value="900">Bas (y = 900)</option><option value="1020">Tout en bas (y = 1020)</option><option value="510">Milieu</option><option value="40">Haut</option></select></div>
+    <div class="row"><label for="bgSel">Fond</label>
+      <select id="bgSel"><option value="">Plateau (test)</option><option value="gris">Gris</option><option value="blanc">Blanc</option><option value="damier">Damier</option></select></div>
+    <label class="row"><input type="checkbox" id="showOutline"> Afficher le cadre de la source OBS</label>
+
+    <h2>Commandes Companion (POST)</h2>
+    <div class="cmd" id="cmds"></div>
+  </aside>
+</div>
+<script>
+/*
+ * Prévisualisation du prompteur.
+ *  - Démonstration : état entièrement local à cette page, AUCUNE requête réseau,
+ *    l'état de production (prompteur_state.json) n'est jamais touché.
+ *  - Production (lecture seule) : lecture de prompteur_get_state en GET.
+ * Le prompteur est chargé dans une iframe avec ?preview=1 : il ne contacte pas
+ * l'API lui-même et reçoit ses données par postMessage.
+ */
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var frame = $("frame"), stage = $("stage"), wrap = $("wrap");
+
+  /* --------------------------------------------------------------- scène */
+  function fit() { stage.style.transform = "scale(" + (wrap.clientWidth / 1920) + ")"; }
+  window.addEventListener("resize", fit);
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(wrap);
+  fit();
+
+  /* --------------------------------------------------------------- état de démonstration (local) */
+  var demo = {
+    visible: true, playing: true, speed: 120, restart_token: 0, reload_token: 0,
+    display: { height: 60, font_size: 28, font_weight: 600, text_color: "#FFFFFF",
+               background_color: "#000000", background_opacity: 0.6, edge_fade: 48, position: "bottom" }
+  };
+  var mode = "demo", lastPayload = null, timer = null;
+
+  function demoText() {
+    return $("text").value.split(/\r?\n/).map(function (l) { return l.trim(); })
+      .filter(Boolean).join("   •   ").slice(0, 10000);
+  }
+  function hashOf(s) {           // empreinte simple : sert seulement à détecter un changement
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return "d" + (h >>> 0).toString(16);
+  }
+  function demoPayload() {
+    var t = demoText();
+    return {
+      state: { visible: demo.visible, playing: demo.playing, speed: demo.speed,
+               restart_token: demo.restart_token, reload_token: demo.reload_token },
+      content: { text: t, text_hash: hashOf(t) },
+      display: demo.display
+    };
+  }
+
+  function send(payload) {
+    lastPayload = payload;
+    var h = Number(payload.display && payload.display.height) || 60;
+    frame.style.height = h + "px";
+    $("outline").style.height = h + "px";
+    $("hNote").textContent = String(h);
+    placeFrame();
+    try { frame.contentWindow.postMessage({ channel: "juststream-prompteur", type: "update", payload: payload }, "*"); }
+    catch (e) { /* iframe pas encore prête */ }
+  }
+  window.addEventListener("message", function (ev) {
+    if (ev.source !== frame.contentWindow) return;
+    var m = ev.data;
+    if (m && m.channel === "juststream-prompteur" && m.type === "ready" && lastPayload) send(lastPayload);
+  });
+
+  function refreshButtons() {
+    $("b-play").textContent = demo.playing ? "Pause" : "Lecture";
+    $("b-play").classList.toggle("on", !demo.playing);
+    $("b-visible").textContent = demo.visible ? "Masquer" : "Afficher";
+    $("b-visible").classList.toggle("on", !demo.visible);
+    $("speed").value = String(demo.speed);
+    $("speedOut").textContent = demo.speed + " px/s";
+  }
+  function demoChanged() { refreshButtons(); if (mode === "demo") send(demoPayload()); }
+  function clampSpeed(v) { return Math.max(20, Math.min(600, Math.round(v))); }
+
+  $("b-play").addEventListener("click", function () { demo.playing = !demo.playing; demoChanged(); });
+  $("b-visible").addEventListener("click", function () { demo.visible = !demo.visible; demoChanged(); });
+  $("b-restart").addEventListener("click", function () { demo.restart_token++; demoChanged(); });
+  $("b-reload").addEventListener("click", function () { demo.reload_token++; demoChanged(); });
+  $("b-faster").addEventListener("click", function () { demo.speed = clampSpeed(demo.speed + 20); demoChanged(); });
+  $("b-slower").addEventListener("click", function () { demo.speed = clampSpeed(demo.speed - 20); demoChanged(); });
+  $("speed").addEventListener("input", function () { demo.speed = clampSpeed(Number(this.value)); demoChanged(); });
+
+  var textTimer = null;
+  $("text").addEventListener("input", function () {
+    clearTimeout(textTimer);
+    textTimer = setTimeout(demoChanged, 500);   // le texte change quand la saisie s'arrête
+  });
+
+  function bindRange(id, outId, fmt, setter) {
+    $(id).addEventListener("input", function () {
+      setter(Number(this.value));
+      $(outId).textContent = fmt(Number(this.value));
+      demoChanged();
+    });
+  }
+  bindRange("size", "sizeOut", function (v) { return v + " px"; }, function (v) { demo.display.font_size = v; });
+  bindRange("height", "heightOut", function (v) { return v + " px"; }, function (v) { demo.display.height = v; });
+  bindRange("opacity", "opacityOut", function (v) { return v + " %"; }, function (v) { demo.display.background_opacity = v / 100; });
+  $("color").addEventListener("input", function () { demo.display.text_color = this.value; demoChanged(); });
+  $("bgcolor").addEventListener("input", function () { demo.display.background_color = this.value; demoChanged(); });
+
+  /* --------------------------------------------------------------- placement */
+  function placeFrame() {
+    var y = Number($("place").value);
+    var h = parseFloat(frame.style.height) || 60;
+    if (y + h > 1080) y = 1080 - h;
+    frame.style.top = y + "px";
+    $("outline").style.top = y + "px";
+  }
+  $("place").addEventListener("change", placeFrame);
+  $("bgSel").addEventListener("change", function () { $("bg").className = "bg " + this.value; });
+  $("showOutline").addEventListener("change", function () { $("outline").style.display = this.checked ? "block" : "none"; });
+
+  /* --------------------------------------------------------------- production (lecture seule) */
+  function setStatus(s, t) { $("status").setAttribute("data-s", s); $("statusText").textContent = t; }
+
+  function row(label, value) {
+    var tr = document.createElement("tr"), a = document.createElement("td"), b = document.createElement("td");
+    a.textContent = label;
+    b.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+    tr.appendChild(a); tr.appendChild(b);
+    return tr;
+  }
+  var SRC = { state: "état", fallback: "par défaut", inferred: "déduite", manual: "choisie" };
+  function showLive(d) {
+    var t = $("liveTable"), c = d.content || {}, s = d.state || {};
+    t.textContent = "";
+    t.appendChild(row("Stream", c.stream && c.stream + " (" + (SRC[c.stream_source] || "") + ")"));
+    t.appendChild(row("Phase", c.phase && c.phase + " · " + (c.phase_file || "") + " (" + (SRC[c.phase_source] || "") + ")"));
+    t.appendChild(row("Vue", c.view && c.view + " (" + (SRC[c.view_source] || "") + ")"));
+    t.appendChild(row("Scène", c.scene && c.scene.name + " (" + (SRC[c.scene.source] || "") + ")"));
+    t.appendChild(row("Fichier", c.file && (c.dir ? c.dir + "/" : "") + c.file));
+    t.appendChild(row("Texte", c.length ? c.length + " caractères" : c.reason));
+    t.appendChild(row("Visible", s.visible ? "oui" : "non"));
+    t.appendChild(row("Lecture", s.playing ? "en cours" : "en pause"));
+    t.appendChild(row("Vitesse", s.speed + " px/s"));
+    t.appendChild(row("Bandeau affiché", d.shown ? "oui" : "non"));
+    var w = $("liveWarn");
+    w.textContent = "";
+    (d.warnings || []).forEach(function (x) { var li = document.createElement("li"); li.textContent = String(x); w.appendChild(li); });
+  }
+
+  function livePoll() {
+    var fails = 0;
+    function tick() {
+      if (mode !== "live") return;
+      var u = new URL("prompteur_api.php", window.location.href);
+      u.searchParams.set("action", "prompteur_get_state");
+      u.searchParams.set("_", String(Date.now()));
+      fetch(u.href, { method: "GET", cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d || d.api !== "juststream-prompteur" || d.ok !== true) throw new Error(d && d.error || "réponse inattendue");
+          if (mode !== "live") return;
+          fails = 0;
+          send(d);
+          showLive(d);
+          setStatus("ok", "Connecté à l'API — lecture seule");
+        })
+        .catch(function (e) {
+          fails++;
+          setStatus("error", "API injoignable (" + e.message + ") — nouvel essai…");
+        })
+        .then(function () {
+          if (mode === "live") timer = setTimeout(tick, fails ? Math.min(5000, 500 * Math.pow(2, fails)) : 500);
+        });
+    }
+    tick();
+  }
+
+  function setMode(m) {
+    mode = m;
+    clearTimeout(timer);
+    document.querySelectorAll("#mode button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-mode") === m); });
+    $("demoPanel").classList.toggle("hidden", m !== "demo");
+    $("livePanel").classList.toggle("hidden", m !== "live");
+    if (m === "demo") {
+      setStatus("demo", "Démonstration — aucune requête réseau, production non modifiée");
+      demo.restart_token++;
+      send(demoPayload());
+    } else {
+      setStatus("", "Connexion…");
+      livePoll();
+    }
+  }
+  document.querySelectorAll("#mode button").forEach(function (b) {
+    b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); });
+  });
+
+  /* --------------------------------------------------------------- aide Companion */
+  (function () {
+    var api = new URL("prompteur_api.php", window.location.href).href;
+    var box = $("cmds");
+    ["prompteur_show", "prompteur_hide", "prompteur_toggle", "prompteur_play", "prompteur_pause",
+     "prompteur_toggle_play", "prompteur_speed_up", "prompteur_speed_down", "prompteur_restart",
+     "prompteur_reload"].forEach(function (a) {
+      var b = document.createElement("b"); b.textContent = a;
+      var c = document.createElement("code"); c.textContent = "POST " + api + "?action=" + a;
+      box.appendChild(b); box.appendChild(c);
+    });
+    var b = document.createElement("b"); b.textContent = "prompteur_get_state (feedbacks)";
+    var c = document.createElement("code"); c.textContent = "GET " + api + "?action=prompteur_get_state";
+    box.appendChild(b); box.appendChild(c);
+  })();
+
+  refreshButtons();
+  setMode(new URLSearchParams(window.location.search).get("mode") === "live" ? "live" : "demo");
+})();
+</script>
+</body>
+</html>

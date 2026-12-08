@@ -36,6 +36,18 @@ $KNOWN = [
         ],
         'ordre' => 2,
     ],
+    'generateur.zip' => [
+        'titre' => 'JustStream Generator — version site web (sans installation)',
+        'texte' => 'Le générateur de JSON dans le navigateur, hébergé sur le Raspberry Pi.',
+        'etapes' => [
+            'Copiez le zip dans <code>\\\\10.1.1.94\\Stream\\</code> (sans le décompresser).',
+            'Sur le Pi : <code>sudo python3 -m zipfile -e /home/juststream/Stream/generateur.zip /var/www/html/</code>',
+            'Puis : <code>sudo chown -R www-data:www-data /var/www/html/generateur</code> et <code>rm /home/juststream/Stream/generateur.zip</code>',
+            'Droits d\'écriture : voir generateur_extras/README.md (setfacl).',
+            'Ouvrir : <code>http://10.1.1.94/generateur/</code>',
+        ],
+        'ordre' => 0,
+    ],
     'overlays.zip' => [
         'titre' => 'Overlays OBS (intervenant, sujet, média, direct, horloge, logo)',
         'texte' => 'À installer sur le Raspberry Pi, dans le site web.',

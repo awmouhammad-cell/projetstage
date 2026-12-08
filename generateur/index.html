@@ -1,0 +1,1267 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JustStream Generator</title>
+<style>
+:root {
+  --bg: #12151b; --panel: #1a1f27; --panel2: #222935; --line: #2e3644; --text: #e6e9ef; --muted: #8d97a8;
+  --accent: #3d8bfd; --ok: #2fbf71; --warn: #f0a92e; --err: #ef4b4b; --info: #5aa9e6;
+  --b1: #ef4b4b; --b2: #3d8bfd; --b3: #2fbf71; --b4: #f0a92e;
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; font-size: 14px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--err); }
+button.small { padding: 2px 8px; font-size: 12px; }
+input, select, textarea { background: #0f1217; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 0; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+input[type=color] { padding: 0; width: 42px; height: 32px; }
+textarea { width: 100%; resize: vertical; }
+label.field { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+label.field > input, label.field > select, label.field > textarea { color: var(--text); font-size: 14px; }
+label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+h1 { font-size: 20px; margin: 0 0 14px; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+p { margin: 0 0 10px; }
+.muted { color: var(--muted); }
+.mono { font-family: Consolas, "Cascadia Mono", Menlo, monospace; font-size: 12.5px; }
+
+#app { display: grid; grid-template-columns: 210px 1fr; grid-template-rows: 54px 1fr; height: 100vh; }
+#top { grid-column: 1 / 3; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+#top .brand { font-weight: 700; letter-spacing: .3px; white-space: nowrap; }
+#top .brand span { color: var(--accent); }
+#top .stream { font-weight: 600; padding: 3px 10px; border-radius: 12px; background: var(--panel2); white-space: nowrap; }
+#top .grow { flex: 1; }
+#nav { background: var(--panel); border-right: 1px solid var(--line); padding: 10px 8px; overflow: auto; }
+#nav button { display: flex; width: 100%; text-align: left; border: 0; background: none; padding: 9px 12px; border-radius: 6px; margin-bottom: 2px; gap: 10px; align-items: center; }
+#nav button.on { background: var(--panel2); color: #fff; box-shadow: inset 3px 0 0 var(--accent); }
+#nav button .k { margin-left: auto; color: var(--muted); font-size: 11px; }
+#nav hr { border: 0; border-top: 1px solid var(--line); margin: 10px 4px; }
+#main { overflow: auto; padding: 22px 26px 60px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row.end { justify-content: flex-end; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.split { display: grid; grid-template-columns: minmax(240px, 320px) 1fr; gap: 16px; align-items: start; }
+.list { display: flex; flex-direction: column; gap: 4px; }
+.item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px; background: var(--panel2); border: 1px solid transparent; cursor: pointer; min-width: 0; }
+.item.on { border-color: var(--accent); }
+.item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: var(--panel2); border: 1px solid var(--line); white-space: nowrap; }
+.badge.error { color: var(--err); border-color: var(--err); }
+.badge.warning { color: var(--warn); border-color: var(--warn); }
+.badge.info { color: var(--info); border-color: var(--info); }
+.badge.ok { color: var(--ok); border-color: var(--ok); }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--muted); }
+.dot.ok { background: var(--ok); } .dot.err { background: var(--err); } .dot.warn { background: var(--warn); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 6px; border-bottom: 1px solid var(--line); }
+td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+td input, td select { width: 100%; }
+.issues { list-style: none; margin: 0; padding: 0; }
+.issues li { padding: 6px 8px; border-left: 3px solid var(--line); margin-bottom: 4px; background: var(--panel2); border-radius: 0 6px 6px 0; }
+.issues li.error { border-color: var(--err); } .issues li.warning { border-color: var(--warn); } .issues li.info { border-color: var(--info); }
+.issues .loc { color: var(--muted); font-size: 12px; }
+pre.json { background: #0f1217; border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; max-height: 70vh; margin: 0; white-space: pre; }
+.j-k { color: #9cdcfe; } .j-s { color: #ce9178; } .j-n { color: #b5cea8; } .j-b { color: #569cd6; }
+.drop { border: 2px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; color: var(--muted); }
+.drop.over { border-color: var(--accent); color: var(--text); }
+.preview { background: #0f1217; border: 1px solid var(--line); border-radius: 8px; min-height: 160px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.preview img, .preview video { max-width: 100%; max-height: 360px; }
+.preview iframe { width: 100%; height: 420px; border: 0; background: #fff; }
+.progress { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--accent); width: 0; }
+/* SuperSource */
+.ss-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #0b0d11; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; user-select: none; touch-action: none; }
+.ss-grid { position: absolute; inset: 0; pointer-events: none; }
+.ss-box { position: absolute; border: 2px solid; border-radius: 2px; cursor: move; display: flex; align-items: flex-start; justify-content: flex-start; }
+.ss-box.off { border-style: dashed; opacity: .55; }
+.ss-box.sel { box-shadow: 0 0 0 2px #fff; }
+.ss-box .lbl { position: absolute; font-size: 12px; font-weight: 700; padding: 2px 6px; color: #fff; white-space: nowrap; }
+.ss-box .rs { position: absolute; right: -6px; bottom: -6px; width: 12px; height: 12px; background: #fff; border-radius: 2px; cursor: nwse-resize; }
+.ss-full { position: absolute; border: 1px dotted; pointer-events: none; opacity: .35; }
+/* Divers */
+#toast { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
+#toast div { background: var(--panel2); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: 6px; max-width: 420px; box-shadow: 0 4px 18px #0008; }
+#toast div.err { border-left-color: var(--err); } #toast div.ok { border-left-color: var(--ok); }
+dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 18px; max-width: 560px; width: 92vw; }
+dialog::backdrop { background: #0009; }
+.empty { color: var(--muted); padding: 30px; text-align: center; }
+.kbd { font-size: 11px; color: var(--muted); }
+@media (max-width: 900px) {
+  #app { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; }
+  #nav { display: flex; overflow-x: auto; padding: 4px; border-right: 0; border-bottom: 1px solid var(--line); }
+  #nav button { width: auto; white-space: nowrap; } #nav hr, #nav .k { display: none; }
+  #top { grid-column: 1; flex-wrap: wrap; padding: 8px; }
+  .split, .grid2 { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand">JustStream <span>Generator</span></div>
+    <div class="stream" id="t-stream">Aucun stream</div>
+    <label class="row muted" id="t-phase-wrap">Phase <select id="t-phase"></select></label>
+    <div class="grow"></div>
+    <button id="t-undo" title="Annuler (Ctrl+Z)">↶</button>
+    <button id="t-redo" title="Rétablir (Ctrl+Y)">↷</button>
+    <span id="t-valid" class="badge" title="Validation">—</span>
+    <span title="Connexion au Raspberry Pi"><span class="dot" id="t-dot"></span></span>
+    <button class="primary" id="t-export">Exporter</button>
+  </header>
+  <nav id="nav"></nav>
+  <main id="main"></main>
+</div>
+<div id="toast"></div>
+<dialog id="dlg"></dialog>
+
+<script>
+"use strict";
+/* =========================================================================
+   CONSTANTES (identiques au logiciel Windows et à votre API PHP)
+   ========================================================================= */
+const API = "generateur_api.php";
+const DEFAULT_TEMPLATE = "run_1people_1media";
+const PROTECTED = ["state.json", "state_media.json", "state_view.json", "command.txt"];
+const MEDIA_EXT = ["mp4", "avi", "mov", "mkv", "wmv", "flv", "webm", "jpg", "jpeg", "png", "gif", "bmp", "webp",
+  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt"];
+const IMAGE_EXT = ["jpg", "jpeg", "png", "gif", "bmp", "webp"], VIDEO_EXT = ["mp4", "webm", "mov", "mkv", "avi", "wmv", "flv"];
+const BOX_FIELDS = ["box", "on_air", "source", "size", "x", "y", "crop_enable", "crop_top", "crop_bottom", "crop_left", "crop_right"];
+const VERIFIED_EASINGS = ["Linear"];
+const SS = { W: 32, H: 18, X: [-48, 48], Y: [-27, 27], SIZE: [0.07, 1], CROP_TB: 18, CROP_LR: 32 };
+const SAFE_NAME = /^[A-Za-z0-9_-]+$/;
+const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/;
+const CHUNK = 2 * 1024 * 1024;
+const DRAFT_KEY = "juststream_generateur_draft";
+const REFERENCE = {"template":"run_1people_1media","intv1":{"name":"momo","bgccolor":"336699","box":1},"media":[],"scenes":[],
+  "views":{"intv1_only":{"transition_rate_ms":600,"transition_easing":"Linear","boxes":[
+    {"box":1,"on_air":true,"source":"3","size":1,"x":16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":2,"on_air":false,"source":"3","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":3,"on_air":false,"source":"3","size":1,"x":0,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":4,"on_air":false,"source":"7","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0}]},
+  "intv1_media":{"transition_rate_ms":600,"transition_easing":"Linear","boxes":[
+    {"box":1,"on_air":true,"source":"3","size":1,"x":16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":2,"on_air":false,"source":"3","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":3,"on_air":true,"source":"3","size":1,"x":17.28,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":4,"on_air":false,"source":"7","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0}]}},
+  "themes":["red","blue"]};
+
+/* =========================================================================
+   OUTILS
+   ========================================================================= */
+const $ = (id) => document.getElementById(id);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isNum = (v) => typeof v === "number" && isFinite(v);
+const isInt = (v) => Number.isInteger(v);
+const isStr = (v) => typeof v === "string";
+const round2 = (v) => { const r = Math.round(v * 100) / 100; return Object.is(r, -0) ? 0 : r; };
+const pid = (i) => "p" + String(i + 1).padStart(2, "0");
+const pfile = (i) => "phase_" + (i + 1) + ".json";
+const extOf = (n) => { const i = String(n).lastIndexOf("."); return i < 0 ? "" : String(n).slice(i + 1).toLowerCase(); };
+const baseName = (p) => isStr(p) ? p.replace(/\//g, "\\").split("\\").filter(Boolean).pop() || "" : "";
+const natCmp = (a, b) => a.localeCompare(b, "fr", { numeric: true, sensitivity: "base" });
+const fmtSize = (n) => n < 1024 ? n + " o" : n < 1048576 ? (n / 1024).toFixed(0) + " Ko" : (n / 1048576).toFixed(1) + " Mo";
+const dumps = (o) => JSON.stringify(o, null, 2) + "\n";
+
+/** Création d'éléments DOM (le texte passe toujours par textContent). */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k === "value") el.value = v;
+    else if (k === "checked") el.checked = !!v;
+    else if (k === "style") el.style.cssText = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+function field(label, input, hint) { return h("label", { class: "field" }, label, input, hint ? h("span", { class: "muted" }, hint) : null); }
+
+function toast(msg, kind) {
+  const d = h("div", { class: kind || "" }, msg);
+  $("toast").append(d);
+  setTimeout(() => d.remove(), kind === "err" ? 8000 : 4000);
+}
+
+function dialog(title, body, buttons) {
+  return new Promise((resolve) => {
+    const dlg = $("dlg");
+    dlg.replaceChildren(h("h2", {}, title), h("div", {}, body),
+      h("div", { class: "row end", style: "margin-top:16px" }, buttons.map(([label, val, cls]) =>
+        h("button", { class: cls || "", onclick: () => { dlg.close(); resolve(val); } }, label))));
+    dlg.onclose = () => resolve(dlg.returnValue === "" ? null : null);
+    dlg.showModal();
+  });
+}
+const confirmBox = (title, text, ok = "Confirmer", cls = "primary") => dialog(title, h("p", {}, text), [["Annuler", false], [ok, true, cls]]);
+async function promptBox(title, label, value, check) {
+  const inp = h("input", { value: value || "", style: "width:100%" });
+  const err = h("p", { class: "muted", style: "min-height:20px;margin-top:6px" });
+  const dlg = $("dlg");
+  return new Promise((resolve) => {
+    const done = (v) => { dlg.onclose = null; dlg.close(); resolve(v); };
+    const ok = () => { const v = inp.value.trim(); const e = check ? check(v) : ""; if (e) { err.textContent = e; err.style.color = "var(--err)"; return; } done(v); };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ok(); } });
+    dlg.replaceChildren(h("h2", {}, title), field(label, inp), err,
+      h("div", { class: "row end" }, h("button", { onclick: () => done(null) }, "Annuler"), h("button", { class: "primary", onclick: ok }, "Valider")));
+    dlg.onclose = () => resolve(null);
+    dlg.showModal();
+    inp.focus(); inp.select();
+  });
+}
+
+function sanitizeName(t) {
+  return t.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, "_").replace(/[^A-Za-z0-9_-]/g, "");
+}
+function sanitizeFile(n) {
+  const i = n.lastIndexOf(".");
+  let base = i > 0 ? n.slice(0, i) : n, ext = i > 0 ? n.slice(i + 1) : "";
+  base = base.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, "_").replace(/[^A-Za-z0-9_.-]/g, "").replace(/^[._-]+|\.+$/g, "") || "fichier";
+  ext = ext.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+  return (ext ? base.slice(0, 110) + "." + ext : base.slice(0, 110));
+}
+function uniqueName(base, existing, sep = "_") {
+  const s = new Set(existing); if (!s.has(base)) return base;
+  let i = 2; while (s.has(base + sep + i)) i++; return base + sep + i;
+}
+function decodeText(buf) {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) return new TextDecoder("utf-8").decode(b.subarray(3));
+  if (b[0] === 0xFF && b[1] === 0xFE) return new TextDecoder("utf-16le").decode(b.subarray(2));
+  if (b[0] === 0xFE && b[1] === 0xFF) return new TextDecoder("utf-16be").decode(b.subarray(2));
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch (e) { return new TextDecoder("windows-1252").decode(b); }
+}
+
+/* =========================================================================
+   API
+   ========================================================================= */
+let INFO = { host: "10.1.1.94", share_name: "Stream", prompteur_dirname: "prompteur", root_ok: false, online: false };
+
+async function api(action, params, opts) {
+  const q = new URLSearchParams(Object.assign({ action }, params || {}));
+  const r = await fetch(API + "?" + q, Object.assign({ cache: "no-store", credentials: "same-origin" }, opts || {}));
+  let d = null;
+  try { d = await r.json(); } catch (e) { throw new Error("Réponse illisible de " + API + " (HTTP " + r.status + "). Le fichier PHP est-il bien installé ?"); }
+  if (!d.ok && r.status !== 409) throw new Error(d.error || ("Erreur HTTP " + r.status));
+  return d;
+}
+async function loadInfo() {
+  try { INFO = Object.assign(await api("info"), { online: true }); }
+  catch (e) { INFO.online = false; INFO.error = e.message; }
+  renderTop();
+}
+const unc = (stream, file) => "\\\\" + INFO.host.replace(/^[\\/]+|[\\/]+$/g, "") + "\\" + INFO.share_name.replace(/^[\\/]+|[\\/]+$/g, "") + "\\" + stream + "\\medias\\" + file;
+
+/* =========================================================================
+   MODÈLE : chaque phase est l'objet JSON lui-même (ordre des clés et champs
+   inconnus conservés tels quels).
+   P = { name, phases[], prompteurs{nom: texte}, medias{fichier: {upload|from_stream, size}},
+         fixedPaths[], origin, notes[] }
+   ========================================================================= */
+let P = null, cur = 0, page = "home", dirty = false;
+const sel = { media: null, view: null, box: 0, prompteur: null };
+
+const speakerKeys = (ph) => Object.keys(ph).filter((k) => /^intv\d+$/.test(k));
+const viewsOf = (ph) => isObj(ph.views) ? ph.views : {};
+const mediaOf = (ph) => Array.isArray(ph.media) ? ph.media : [];
+const scenesOf = (ph) => Array.isArray(ph.scenes) ? ph.scenes : [];
+const themesOf = (ph) => Array.isArray(ph.themes) ? ph.themes.filter(isStr) : [];
+const phase = () => P && P.phases[cur];
+
+function newBox(i) { return { box: i + 1, on_air: i === 0, source: "1", size: 1, x: 0, y: 0, crop_enable: false, crop_top: 0, crop_bottom: 0, crop_left: 0, crop_right: 0 }; }
+function newView() { return { transition_rate_ms: 600, transition_easing: "Linear", boxes: [0, 1, 2, 3].map(newBox) }; }
+function newPhase() {
+  const ph = clone(REFERENCE);
+  ph.scenes = [{ name: "scène 1", view: Object.keys(ph.views)[0], media: "", theme: ph.themes[0], prompteur: "" }];
+  return ph;
+}
+function newProject(name) {
+  return { name, phases: [newPhase()], prompteurs: {}, medias: {}, fixedPaths: [], origin: "new", notes: [] };
+}
+
+/** Chemins UNC recalculés pour les médias qui suivent la convention. */
+function refreshPaths() {
+  if (!P) return;
+  const fixed = new Set(P.fixedPaths);
+  for (const ph of P.phases) for (const m of mediaOf(ph)) {
+    if (isObj(m) && isStr(m.path) && m.path && !fixed.has(m.path)) {
+      const f = baseName(m.path); if (f) m.path = unc(P.name, f);
+    }
+  }
+}
+function referencedFiles() {
+  const out = new Set();
+  for (const ph of P.phases) for (const m of mediaOf(ph)) if (isObj(m) && baseName(m.path)) out.add(baseName(m.path));
+  return out;
+}
+
+/* ---------------------------------------------------------------- historique */
+let undoStack = [], redoStack = [], lastSnap = null, snapTimer = null;
+const snapshot = () => JSON.stringify({ P, cur });
+function resetHistory() { undoStack = []; redoStack = []; lastSnap = snapshot(); }
+function pushHistory() {
+  const s = snapshot();
+  if (s === lastSnap) return;
+  if (lastSnap !== null) { undoStack.push(lastSnap); if (undoStack.length > 200) undoStack.shift(); }
+  redoStack = []; lastSnap = s;
+}
+function restore(s) { const o = JSON.parse(s); P = o.P; cur = Math.min(o.cur, P.phases.length - 1); lastSnap = s; dirty = true; saveDraft(); renderAll(); }
+function undo() { clearTimeout(snapTimer); pushHistory(); if (!undoStack.length) return; redoStack.push(lastSnap); restore(undoStack.pop()); }
+function redo() { if (!redoStack.length) return; undoStack.push(lastSnap); restore(redoStack.pop()); }
+
+/** À appeler après chaque modification. full = redessiner la page. */
+function changed(full) {
+  dirty = true;
+  refreshPaths();
+  clearTimeout(snapTimer);
+  if (full) { pushHistory(); renderAll(); }
+  else { snapTimer = setTimeout(pushHistory, 400); renderTop(); }
+  saveDraft();
+}
+function saveDraft() {
+  try { if (P) localStorage.setItem(DRAFT_KEY, JSON.stringify({ P, cur, dirty, saved: new Date().toISOString() })); } catch (e) { /* stockage plein */ }
+}
+function readDraft() { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); } catch (e) { return null; } }
+
+function openProject(p, notes) {
+  P = p; P.notes = notes || P.notes || []; cur = 0; dirty = false;
+  Object.assign(sel, { media: null, view: null, box: 0, prompteur: null });
+  refreshPaths(); resetHistory(); saveDraft(); go("phases");
+}
+async function leaveOk() {
+  if (!P || !dirty) return true;
+  return confirmBox("Modifications non exportées", "Le stream « " + P.name + " » contient des modifications non exportées sur le Raspberry Pi. Le brouillon sera remplacé. Continuer ?", "Continuer", "danger");
+}
+
+/* =========================================================================
+   VALIDATION (portage de validation.py)
+   ========================================================================= */
+function validatePhase(ph, loc) {
+  const out = [], add = (s, l, m) => out.push({ sev: s, loc: l, msg: m });
+  for (const k of ["media", "scenes", "themes"]) if (k in ph && !Array.isArray(ph[k])) add("error", loc + " › " + k, "doit être une liste [ ].");
+  if ("views" in ph && !isObj(ph.views)) add("error", loc + " › views", "doit être un objet { }.");
+  if (!isStr(ph.template) || !ph.template.trim()) add("error", loc + " › template", "doit être une chaîne non vide.");
+  else if (ph.template !== DEFAULT_TEMPLATE) add("info", loc + " › template", "« " + ph.template + " » diffère du template de référence « " + DEFAULT_TEMPLATE + " ».");
+  if (!("intv1" in ph)) add("error", loc + " › intv1", "intervenant principal absent.");
+  for (const k of speakerKeys(ph)) {
+    const sp = isObj(ph[k]) ? ph[k] : {}, l = loc + " › " + k;
+    if (!isStr(sp.name) || !sp.name.trim()) add("warning", l, "le nom de l'intervenant est vide.");
+    if (!isStr(sp.bgccolor) || !/^[0-9A-Fa-f]{6}$/.test(sp.bgccolor)) add("error", l, "bgccolor « " + sp.bgccolor + " » doit contenir 6 caractères hexadécimaux sans « # » (ex. 336699).");
+    if (!isInt(sp.box) || sp.box < 1 || sp.box > 4) add("error", l, "box doit être un entier de 1 à 4.");
+    for (const f of Object.keys(sp)) if (!["name", "bgccolor", "box"].includes(f)) add("info", l, "champ inconnu « " + f + " » conservé.");
+  }
+  const themes = [];
+  if (!Array.isArray(ph.themes) || !ph.themes.length) add("error", loc + " › themes", "aucun thème défini.");
+  (Array.isArray(ph.themes) ? ph.themes : []).forEach((t, i) => {
+    if (!isStr(t) || !t.trim()) { add("error", loc + " › themes[" + i + "]", "un thème doit être une chaîne non vide."); return; }
+    if (themes.includes(t)) add("error", loc + " › themes", "thème « " + t + " » en double.");
+    themes.push(t);
+  });
+  const views = viewsOf(ph);
+  if (!Object.keys(views).length && isObj(ph.views)) add("error", loc + " › views", "aucune vue : l'API répondrait « Aucune vue disponible. »");
+  if (!("views" in ph)) add("error", loc + " › views", "aucune vue : l'API répondrait « Aucune vue disponible. »");
+  for (const [vn, v] of Object.entries(views)) {
+    const vl = loc + " › vue « " + vn + " »";
+    if (!vn.trim()) add("error", vl, "nom de vue vide.");
+    if (!isObj(v)) { add("error", vl, "la vue doit être un objet."); continue; }
+    if (!isInt(v.transition_rate_ms) || v.transition_rate_ms < 0) add("error", vl, "transition_rate_ms doit être un entier positif (ms).");
+    if (!isStr(v.transition_easing)) add("error", vl, "transition_easing doit être une chaîne.");
+    else if (!VERIFIED_EASINGS.includes(v.transition_easing)) add("warning", vl, "transition « " + v.transition_easing + " » non vérifiée (valeurs vérifiées : Linear).");
+    if (!Array.isArray(v.boxes)) { add("error", vl, "boxes doit être une liste."); continue; }
+    if (v.boxes.length !== 4) add("error", vl, v.boxes.length + " box(es) au lieu de 4 : l'API accède aux boxes par indice (0 à 3).");
+    v.boxes.forEach((b, i) => {
+      const bl = vl + " › box " + (i + 1);
+      if (!isObj(b)) { add("error", bl, "doit être un objet."); return; }
+      if (b.box !== i + 1) add("error", bl, "l'élément n°" + (i + 1) + " porte box=" + JSON.stringify(b.box) + " : l'ordre doit être 1, 2, 3, 4.");
+      for (const f of ["on_air", "crop_enable"]) if (typeof b[f] !== "boolean") add("error", bl, f + " doit être true ou false.");
+      if (!isStr(b.source)) add("error", bl, "source doit être une chaîne (ex. \"3\").");
+      else if (!b.source.trim()) add("error", bl, "source vide.");
+      for (const f of ["size", "x", "y", "crop_top", "crop_bottom", "crop_left", "crop_right"]) if (!isNum(b[f])) add("error", bl, f + " doit être un nombre (valeur : " + JSON.stringify(b[f]) + ").");
+      if (isNum(b.size)) {
+        if (b.size <= 0) add("error", bl, "size doit être strictement positif.");
+        else if (b.size < SS.SIZE[0] || b.size > SS.SIZE[1]) add("warning", bl, "size=" + b.size + " hors de la plage ATEM usuelle (0.07, 1.0) (non vérifiée).");
+      }
+      if (isNum(b.x) && (b.x < SS.X[0] || b.x > SS.X[1])) add("warning", bl, "x=" + b.x + " hors plage ATEM usuelle (non vérifiée).");
+      if (isNum(b.y) && (b.y < SS.Y[0] || b.y > SS.Y[1])) add("warning", bl, "y=" + b.y + " hors plage ATEM usuelle (non vérifiée).");
+      for (const [f, mx] of [["crop_top", SS.CROP_TB], ["crop_bottom", SS.CROP_TB], ["crop_left", SS.CROP_LR], ["crop_right", SS.CROP_LR]])
+        if (isNum(b[f]) && (b[f] < 0 || b[f] > mx)) add("warning", bl, f + "=" + b[f] + " hors plage usuelle 0–" + mx + " (non vérifiée).");
+      for (const f of Object.keys(b)) if (!BOX_FIELDS.includes(f)) add("info", bl, "champ inconnu « " + f + " » conservé.");
+    });
+  }
+  const mnames = [], files = {};
+  mediaOf(ph).forEach((m, i) => {
+    if (!isObj(m)) { add("error", loc + " › média " + (i + 1), "doit être un objet."); return; }
+    const ml = loc + " › média « " + (m.name || i + 1) + " »";
+    if (!isStr(m.name) || !m.name.trim()) add("error", ml, "nom logique (name) vide.");
+    else if (mnames.includes(m.name)) add("error", ml, "nom logique en double (les scènes y font référence par nom).");
+    else mnames.push(m.name);
+    if (!isStr(m.path) || !m.path) add("error", ml, "chemin (path) vide.");
+    else {
+      const f = baseName(m.path), e = extOf(f);
+      if (!MEDIA_EXT.includes(e)) add("error", ml, "extension « ." + e + " » refusée par l'API.");
+      if (f.includes("'")) add("error", ml, "le nom de fichier contient une apostrophe : la commande PowerShell de media_get_command serait cassée.");
+      if (files[f] && files[f] !== m.name) add("info", ml, "même fichier que le média « " + files[f] + " ».");
+      files[f] = files[f] || m.name;
+      if (P && m.path !== unc(P.name, f)) add("warning", ml, "le chemin ne correspond pas au stream exporté (attendu : " + unc(P.name, f) + ").");
+      if (P && !P.medias[f]) add("warning", ml, "fichier « " + f + " » absent : importez-le dans la page Médias, sinon il ne sera pas copié.");
+    }
+    if (!isInt(m.page) || m.page < 1) add("error", ml, "page doit être un entier ≥ 1.");
+    if (!Array.isArray(m.focus_top) || m.focus_top.length !== 4 || !m.focus_top.every(isNum)) add("error", ml, "focus_top doit contenir exactement 4 nombres.");
+    if (!isStr(m.legend)) add("error", ml, "legend doit être une chaîne.");
+    for (const f of Object.keys(m)) if (!["name", "path", "legend", "page", "focus_top"].includes(f)) add("info", ml, "champ inconnu « " + f + " » conservé.");
+  });
+  const snames = [];
+  if (Array.isArray(ph.scenes) && !ph.scenes.length) add("warning", loc + " › scenes", "aucune scène définie.");
+  scenesOf(ph).forEach((s, i) => {
+    if (!isObj(s)) { add("error", loc + " › scène " + (i + 1), "doit être un objet."); return; }
+    const sl = loc + " › scène « " + (s.name || i + 1) + " »";
+    for (const f of ["name", "view", "media", "theme", "prompteur"]) if (!isStr(s[f])) add("error", sl, f + " doit être une chaîne.");
+    if (isStr(s.name)) { if (!s.name.trim()) add("error", sl, "nom de scène vide."); else if (snames.includes(s.name)) add("error", sl, "nom de scène en double."); snames.push(s.name); }
+    if (isStr(s.view) && !(s.view in views)) add("error", sl, "la vue « " + s.view + " » n'existe pas.");
+    if (isStr(s.media) && s.media && !mnames.includes(s.media)) add("error", sl, "le média « " + s.media + " » n'existe pas.");
+    if (isStr(s.theme) && !themes.includes(s.theme)) add("error", sl, "le thème « " + s.theme + " » n'existe pas.");
+    if (isStr(s.prompteur) && s.prompteur) {
+      if (!s.prompteur.toLowerCase().endsWith(".txt")) add("warning", sl, "le fichier de prompteur devrait être un .txt.");
+      if (P && !(s.prompteur in P.prompteurs)) add("warning", sl, "fichier de prompteur « " + s.prompteur + " » absent du projet.");
+    }
+    if (isStr(s.view) && isStr(s.media) && s.media && s.view in views && !s.view.includes("media") && s.view.endsWith("_only"))
+      add("info", sl, "un média est associé mais la vue « " + s.view + " » semble ne pas en afficher.");
+    for (const f of Object.keys(s)) if (!["name", "view", "media", "theme", "prompteur"].includes(f)) add("info", sl, "champ inconnu « " + f + " » conservé.");
+  });
+  for (const k of Object.keys(ph)) if (!["template", "media", "scenes", "views", "themes"].includes(k) && !/^intv\d+$/.test(k)) add("info", loc, "champ inconnu « " + k + " » conservé.");
+  return out;
+}
+function validateProject() {
+  if (!P) return [];
+  const out = [];
+  if (!SAFE_NAME.test(P.name)) out.push({ sev: "error", loc: "stream", msg: "le nom « " + P.name + " » doit contenir uniquement lettres, chiffres, « _ » et « - » (contrôle de l'action API « phase »)." });
+  if (PROTECTED.includes(P.name.toLowerCase()) || /^[._]/.test(P.name)) out.push({ sev: "error", loc: "stream", msg: "nom de stream réservé." });
+  if (!P.phases.length) out.push({ sev: "error", loc: "stream", msg: "aucune phase : l'API répondrait « Aucune phase disponible. »" });
+  for (const f of referencedFiles()) {
+    if (PROTECTED.includes(f.toLowerCase())) out.push({ sev: "error", loc: "médias", msg: "« " + f + " » est un nom de fichier d'état réservé." });
+    else if (!SAFE_FILE.test(f)) out.push({ sev: "error", loc: "médias", msg: "nom de fichier « " + f + " » refusé (lettres, chiffres, espace, . _ - ( ) uniquement)." });
+  }
+  for (const f of Object.keys(P.prompteurs)) if (!f.toLowerCase().endsWith(".txt") || !SAFE_FILE.test(f) || PROTECTED.includes(f.toLowerCase())) out.push({ sev: "error", loc: "prompteur", msg: "nom de fichier invalide : « " + f + " »." });
+  P.phases.forEach((ph, i) => out.push(...validatePhase(ph, pid(i))));
+  for (const n of P.notes || []) out.push({ sev: n[0], loc: n[1], msg: n[2] });
+  return out;
+}
+const countIssues = (list) => list.reduce((a, i) => (a[i.sev]++, a), { error: 0, warning: 0, info: 0 });
+
+/* =========================================================================
+   RENDU : BARRE DU HAUT ET NAVIGATION
+   ========================================================================= */
+const PAGES = [
+  ["home", "Accueil", "1"], ["phases", "Phases", "2"], ["speaker", "Intervenant", "3"], ["medias", "Médias", "4"],
+  ["supersource", "SuperSource", "5"], ["scenes", "Scènes", "6"], ["themes", "Thèmes", "7"], ["prompteur", "Prompteur", "8"],
+  ["json", "JSON et validation", "9"], ["export", "Exporter", "E"],
+];
+function renderNav() {
+  $("nav").replaceChildren(...PAGES.flatMap(([id, label, k], i) => [
+    i === 1 || i === 8 ? h("hr") : null,
+    h("button", { class: page === id ? "on" : "", disabled: !P && id !== "home", onclick: () => go(id) }, label, h("span", { class: "k" }, k === "E" ? "Ctrl+E" : "Ctrl+" + k))].filter(Boolean)));
+}
+function renderTop() {
+  $("t-stream").textContent = P ? P.name + (dirty ? " •" : "") : "Aucun stream";
+  $("t-stream").title = dirty ? "Modifications non exportées" : "";
+  const s = $("t-phase");
+  $("t-phase-wrap").style.visibility = P ? "visible" : "hidden";
+  if (P) {
+    const opts = P.phases.map((_, i) => pid(i) + " — " + pfile(i));
+    if (s.options.length !== opts.length || [...s.options].some((o, i) => o.text !== opts[i])) s.replaceChildren(...opts.map((t, i) => h("option", { value: i }, t)));
+    s.value = cur;
+  }
+  $("t-undo").disabled = !undoStack.length && lastSnap === snapshot();
+  $("t-redo").disabled = !redoStack.length;
+  const v = $("t-valid");
+  if (P) {
+    const c = countIssues(validateProject());
+    v.className = "badge " + (c.error ? "error" : c.warning ? "warning" : "ok");
+    v.textContent = c.error ? c.error + " erreur(s)" : c.warning ? c.warning + " avertissement(s)" : "JSON valide";
+  } else { v.className = "badge"; v.textContent = "—"; }
+  $("t-export").disabled = !P;
+  const dot = $("t-dot");
+  dot.className = "dot " + (!INFO.online ? "err" : INFO.root_ok ? (INFO.root_writable ? "ok" : "warn") : "err");
+  dot.parentElement.title = !INFO.online ? "API injoignable : " + (INFO.error || "") : !INFO.root_ok ? "Dossier des streams introuvable : " + INFO.stream_root
+    : (INFO.root_writable ? "Raspberry Pi connecté : " : "Lecture seule (droits) : ") + INFO.stream_root;
+}
+function go(p) { if (!P && p !== "home") p = "home"; page = p; renderAll(); $("main").scrollTop = 0; }
+function renderAll() {
+  renderNav(); renderTop();
+  const fn = { home: pageHome, phases: pagePhases, speaker: pageSpeaker, medias: pageMedias, supersource: pageSuperSource,
+    scenes: pageScenes, themes: pageThemes, prompteur: pagePrompteur, json: pageJson, export: pageExport }[page];
+  const main = $("main");
+  const keep = main.scrollTop;
+  main.replaceChildren(fn());
+  main.scrollTop = keep;
+}
+
+/* Champs liés au modèle ---------------------------------------------------- */
+function bindText(obj, key, attrs, onCommit) {
+  return h("input", Object.assign({ value: isStr(obj[key]) ? obj[key] : JSON.stringify(obj[key] ?? ""),
+    oninput: (e) => { obj[key] = e.target.value; onCommit ? null : changed(); },
+    onchange: (e) => { if (onCommit) onCommit(e.target.value); } }, attrs || {}));
+}
+function bindNum(obj, key, opts) {
+  opts = opts || {};
+  return h("input", { type: "number", step: opts.step || "any", min: opts.min, max: opts.max, value: isNum(obj[key]) ? obj[key] : "",
+    oninput: (e) => { if (e.target.value === "" || !isFinite(+e.target.value)) return; obj[key] = opts.int ? Math.round(+e.target.value) : round2(+e.target.value); changed(); if (opts.after) opts.after(); },
+    onchange: () => { if (opts.full) changed(true); } });
+}
+function bindCheck(obj, key, label, after) {
+  return h("label", { class: "check" }, h("input", { type: "checkbox", checked: obj[key] === true, onchange: (e) => { obj[key] = e.target.checked; changed(); if (after) after(); } }), label);
+}
+function selectOf(values, current, onchange, emptyLabel) {
+  const opts = values.map((v) => h("option", { value: v }, v));
+  if (emptyLabel !== undefined) opts.unshift(h("option", { value: "" }, emptyLabel));
+  if (isStr(current) && current && !values.includes(current)) opts.push(h("option", { value: current }, current + " (introuvable)"));
+  const s = h("select", { onchange: (e) => onchange(e.target.value) }, opts);
+  s.value = isStr(current) ? current : "";
+  return s;
+}
+
+/* =========================================================================
+   PAGE : ACCUEIL
+   ========================================================================= */
+function pageHome() {
+  const list = h("div", { class: "list" }, h("p", { class: "muted" }, "Chargement…"));
+  const refresh = async () => {
+    try {
+      const d = await api("streams");
+      list.replaceChildren(...(d.streams.length ? d.streams.map((s) => h("div", { class: "item" },
+        h("span", { class: "t" }, h("b", {}, s.name), "  ", h("span", { class: "muted" }, s.phases + " phase(s)")),
+        s.editable ? h("button", { class: "small", onclick: () => loadStream(s.name) }, "Ouvrir") : h("span", { class: "muted" }, "nom non pris en charge")))
+        : [h("p", { class: "muted" }, "Aucun stream dans " + INFO.stream_root + ".")]));
+    } catch (e) { list.replaceChildren(h("p", { style: "color:var(--err)" }, e.message)); }
+  };
+  refresh();
+
+  const nameIn = h("input", { placeholder: "ex. stream2", style: "flex:1" });
+  const create = async () => {
+    const n = sanitizeName(nameIn.value);
+    if (!n) return toast("Saisissez un nom (lettres, chiffres, _ et -).", "err");
+    if (!(await leaveOk())) return;
+    openProject(newProject(n));
+    toast("Stream « " + n + " » créé. Rien n'est écrit sur le Raspberry Pi avant l'export.", "ok");
+  };
+  nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter") create(); });
+
+  const draft = readDraft();
+  const fileIn = h("input", { type: "file", accept: ".json,application/json", style: "display:none", onchange: (e) => importPhaseFile(e.target.files[0], "new") });
+
+  return h("div", {},
+    h("h1", {}, "JustStream Generator"),
+    h("p", { class: "muted" }, "Préparez les fichiers JSON de la régie (phases, médias, vues SuperSource, scènes, prompteur), puis exportez-les directement dans le dossier des streams du Raspberry Pi."),
+    INFO.online ? (INFO.root_ok ? null : h("div", { class: "card", style: "border-color:var(--err)" }, "Dossier des streams introuvable : " + INFO.stream_root + ". Vérifiez stream_root en tête de generateur_api.php."))
+      : h("div", { class: "card", style: "border-color:var(--err)" }, "Impossible de joindre " + API + " : " + (INFO.error || "") ),
+    P ? h("div", { class: "card" }, h("h2", {}, "Stream ouvert : " + P.name),
+      h("p", { class: "muted" }, P.phases.length + " phase(s) · " + (dirty ? "modifications non exportées" : "aucune modification en attente")),
+      h("div", { class: "row" },
+        h("button", { class: "primary", onclick: () => go("phases") }, "Continuer l'édition"),
+        h("button", { onclick: renameProject }, "Renommer…"),
+        h("button", { onclick: duplicateProject }, "Dupliquer sous un autre nom…"),
+        h("button", { class: "danger", onclick: closeProject }, "Fermer"))) : null,
+    !P && draft && draft.P ? h("div", { class: "card" }, h("h2", {}, "Brouillon enregistré dans ce navigateur"),
+      h("p", { class: "muted" }, "Stream « " + draft.P.name + " », " + new Date(draft.saved).toLocaleString("fr-FR") + (draft.dirty ? " — modifications non exportées" : "")),
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: () => { P = draft.P; cur = draft.cur || 0; dirty = !!draft.dirty; resetHistory(); refreshPaths(); go("phases"); } }, "Reprendre"),
+        h("button", { class: "danger", onclick: () => { localStorage.removeItem(DRAFT_KEY); renderAll(); } }, "Supprimer le brouillon"))) : null,
+    h("div", { class: "grid2" },
+      h("div", { class: "card" }, h("div", { class: "row", style: "justify-content:space-between" }, h("h2", {}, "Streams sur le Raspberry Pi"), h("button", { class: "small", onclick: refresh }, "Actualiser")),
+        h("p", { class: "muted mono" }, "\\\\" + INFO.host + "\\" + INFO.share_name), list),
+      h("div", {},
+        h("div", { class: "card" }, h("h2", {}, "Nouveau stream"),
+          h("p", { class: "muted" }, "La phase p01 est créée à partir de votre phase_1.json de référence (template, vues, thèmes)."),
+          h("div", { class: "row" }, nameIn, h("button", { class: "primary", onclick: create }, "Créer"))),
+        h("div", { class: "card" }, h("h2", {}, "Importer un JSON de phase"),
+          h("p", { class: "muted" }, "Un fichier phase_*.json isolé, depuis votre PC."),
+          fileIn, h("button", { onclick: () => fileIn.click() }, "Choisir un fichier…")))));
+}
+
+async function loadStream(name) {
+  if (!(await leaveOk())) return;
+  try {
+    const d = await api("load", { stream: name });
+    const notes = d.notes.slice();
+    const phases = [];
+    for (const f of d.phases) {
+      let t = f.text;
+      if (t.charCodeAt(0) === 0xFEFF) { t = t.slice(1); notes.push(["warning", f.dir, "le fichier d'origine contenait un BOM UTF-8 : json_decode() de PHP l'aurait refusé. Il sera réécrit sans BOM."]); }
+      try {
+        const o = JSON.parse(t);
+        if (!isObj(o)) throw new Error("le fichier ne contient pas un objet JSON.");
+        phases.push(o);
+      } catch (e) { notes.push(["warning", f.dir, "phase ignorée : JSON invalide (" + e.message + ")."]); }
+    }
+    const p = { name, phases, prompteurs: d.prompteurs || {}, medias: {}, fixedPaths: [], origin: "server", notes };
+    for (const m of d.medias) p.medias[m.file] = { from_stream: name, size: m.size };
+    // Chemins qui ne suivent pas la convention : conservés tels quels.
+    for (const ph of phases) for (const m of mediaOf(ph)) if (isObj(m) && isStr(m.path) && m.path !== unc(name, baseName(m.path))) p.fixedPaths.push(m.path);
+    if (!phases.length) { p.phases.push(newPhase()); notes.push(["info", "stream", "aucune phase détectée : une phase p01 a été créée."]); }
+    openProject(p, notes);
+    toast("Stream « " + name + " » ouvert (" + phases.length + " phase(s)).", "ok");
+  } catch (e) { toast(e.message, "err"); }
+}
+
+async function importPhaseFile(file, mode) {
+  if (!file) return;
+  let t = decodeText(await file.arrayBuffer());
+  const notes = [];
+  if (t.charCodeAt(0) === 0xFEFF) t = t.slice(1);
+  let o;
+  try { o = JSON.parse(t); if (!isObj(o)) throw new Error("le fichier ne contient pas un objet JSON de phase."); }
+  catch (e) { return toast("JSON invalide : " + e.message, "err"); }
+  if (mode === "new") {
+    if (!(await leaveOk())) return;
+    let name = "stream1";
+    for (const m of mediaOf(o)) { const parts = isObj(m) && isStr(m.path) ? m.path.replace(/\//g, "\\").split("\\").filter(Boolean) : []; if (parts.length >= 3 && parts[parts.length - 2].toLowerCase() === "medias") { name = parts[parts.length - 3]; break; } }
+    const p = { name, phases: [o], prompteurs: {}, medias: {}, fixedPaths: [], origin: "json", notes };
+    for (const m of mediaOf(o)) if (isObj(m) && isStr(m.path) && m.path !== unc(name, baseName(m.path))) p.fixedPaths.push(m.path);
+    openProject(p, notes);
+    toast("Phase importée dans le stream « " + name + " ». Importez les fichiers médias dans la page Médias.", "ok");
+  } else if (mode === "add") {
+    for (const m of mediaOf(o)) if (isObj(m) && isStr(m.path) && m.path !== unc(P.name, baseName(m.path))) P.fixedPaths.push(m.path);
+    P.phases.push(o); cur = P.phases.length - 1; changed(true);
+    toast("Phase ajoutée : " + pid(cur), "ok");
+  } else {
+    P.phases[cur] = o; changed(true);
+    toast("Phase " + pid(cur) + " remplacée.", "ok");
+  }
+}
+
+async function renameProject() {
+  const n = await promptBox("Renommer le stream", "Nouveau nom", P.name, (v) => SAFE_NAME.test(v) && !v.startsWith("_") ? "" : "Lettres, chiffres, « _ » et « - » uniquement.");
+  if (!n || n === P.name) return;
+  P.name = n; changed(true);
+  toast("Le stream sera exporté sous « " + n + " ». L'ancien dossier n'est pas supprimé.");
+}
+async function duplicateProject() {
+  const n = await promptBox("Dupliquer le stream", "Nom de la copie", P.name + "_copie", (v) => SAFE_NAME.test(v) && !v.startsWith("_") ? "" : "Lettres, chiffres, « _ » et « - » uniquement.");
+  if (!n) return;
+  const p = clone(P); p.name = n; p.origin = "new"; p.notes = [];
+  openProject(p); dirty = true; renderTop();
+  toast("Copie « " + n + " » créée : les chemins des médias ont été recalculés.", "ok");
+}
+async function closeProject() {
+  if (!(await leaveOk())) return;
+  P = null; dirty = false; localStorage.removeItem(DRAFT_KEY); resetHistory(); go("home");
+}
+
+/* =========================================================================
+   PAGE : PHASES
+   ========================================================================= */
+function pagePhases() {
+  const fileIn = h("input", { type: "file", accept: ".json", style: "display:none", onchange: (e) => importPhaseFile(e.target.files[0], "add") });
+  const move = (i, d) => { const j = i + d; if (j < 0 || j >= P.phases.length) return; [P.phases[i], P.phases[j]] = [P.phases[j], P.phases[i]]; if (cur === i) cur = j; else if (cur === j) cur = i; changed(true); };
+  return h("div", {},
+    h("h1", {}, "Phases"),
+    h("p", { class: "muted" }, "Chaque phase devient phases/pNN/phase_N.json. La phase sélectionnée est celle éditée par les autres pages (liste « Phase » en haut)."),
+    h("div", { class: "card" },
+      h("table", {}, h("tr", {}, h("th", {}, "Dossier"), h("th", {}, "Fichier"), h("th", {}, "Intervenant"), h("th", {}, "Médias"), h("th", {}, "Scènes"), h("th", {}, "Vues"), h("th", {})),
+        P.phases.map((ph, i) => h("tr", { style: i === cur ? "background:var(--panel2)" : "" },
+          h("td", {}, h("b", {}, pid(i))), h("td", { class: "mono" }, pfile(i)),
+          h("td", {}, isObj(ph.intv1) ? String(ph.intv1.name ?? "") : "—"),
+          h("td", {}, mediaOf(ph).length), h("td", {}, scenesOf(ph).length), h("td", {}, Object.keys(viewsOf(ph)).length),
+          h("td", { style: "text-align:right;white-space:nowrap" },
+            i === cur ? h("span", { class: "badge ok" }, "éditée") : h("button", { class: "small", onclick: () => { cur = i; changed(true); } }, "Éditer"), " ",
+            h("button", { class: "small", title: "Monter", disabled: i === 0, onclick: () => move(i, -1) }, "↑"), " ",
+            h("button", { class: "small", title: "Descendre", disabled: i === P.phases.length - 1, onclick: () => move(i, 1) }, "↓"), " ",
+            h("button", { class: "small", onclick: () => { P.phases.splice(i + 1, 0, clone(ph)); cur = i + 1; changed(true); } }, "Dupliquer"), " ",
+            h("button", { class: "small danger", disabled: P.phases.length === 1, onclick: async () => {
+              if (!(await confirmBox("Supprimer " + pid(i) + " ?", "La phase sera retirée du projet. À l'export, son JSON est sauvegardé puis retiré du Raspberry Pi (le dossier et state_view.json restent).", "Supprimer", "danger"))) return;
+              P.phases.splice(i, 1); cur = Math.min(cur, P.phases.length - 1); changed(true); } }, "Supprimer"))))),
+      h("div", { class: "row", style: "margin-top:12px" },
+        h("button", { class: "primary", onclick: () => { P.phases.push(newPhase()); cur = P.phases.length - 1; changed(true); } }, "Ajouter une phase"),
+        fileIn, h("button", { onclick: () => fileIn.click() }, "Ajouter depuis un fichier JSON…"))));
+}
+
+/* =========================================================================
+   PAGE : INTERVENANT
+   ========================================================================= */
+function pageSpeaker() {
+  const ph = phase();
+  if (!isObj(ph.intv1)) return h("div", {}, h("h1", {}, "Intervenant"), h("div", { class: "card" }, h("p", {}, "Cette phase n'a pas d'intervenant principal (intv1)."),
+    h("button", { class: "primary", onclick: () => { const o = {}; for (const [k, v] of Object.entries(ph)) { o[k] = v; if (k === "template") o.intv1 = { name: "", bgccolor: "336699", box: 1 }; } if (!o.intv1) o.intv1 = { name: "", bgccolor: "336699", box: 1 }; P.phases[cur] = o; changed(true); } }, "Créer intv1")));
+  const sp = ph.intv1;
+  const hex = h("input", { value: isStr(sp.bgccolor) ? sp.bgccolor : "", maxlength: 7, style: "width:110px", class: "mono" });
+  const color = h("input", { type: "color", value: /^[0-9A-Fa-f]{6}$/.test(sp.bgccolor) ? "#" + sp.bgccolor : "#336699" });
+  const swatch = h("div", { style: "height:46px;border-radius:8px;display:flex;align-items:center;padding:0 14px;font-weight:600;color:#fff" });
+  const paint = () => { swatch.style.background = /^[0-9A-Fa-f]{6}$/.test(sp.bgccolor) ? "#" + sp.bgccolor : "transparent"; swatch.textContent = sp.name || "Nom de l'intervenant"; };
+  color.addEventListener("input", () => { sp.bgccolor = color.value.slice(1).toUpperCase(); hex.value = sp.bgccolor; paint(); changed(); });
+  hex.addEventListener("input", () => { sp.bgccolor = hex.value.replace(/^#/, ""); if (/^[0-9A-Fa-f]{6}$/.test(sp.bgccolor)) color.value = "#" + sp.bgccolor; paint(); changed(); });
+  const nameIn = bindText(sp, "name", { style: "width:100%" });
+  nameIn.addEventListener("input", paint);
+  paint();
+  const others = speakerKeys(ph).filter((k) => k !== "intv1");
+  return h("div", {},
+    h("h1", {}, "Intervenant — " + pid(cur)),
+    h("div", { class: "card", style: "max-width:640px" },
+      h("div", { class: "grid2" }, field("Nom (name)", nameIn),
+        field("Box SuperSource (box)", selectOf(["1", "2", "3", "4"], String(sp.box), (v) => { sp.box = +v; changed(); }))),
+      h("div", { style: "margin-top:12px" }, field("Couleur (bgccolor, 6 caractères hexadécimaux sans #)", h("div", { class: "row" }, color, hex))),
+      h("div", { style: "margin-top:14px" }, swatch)),
+    others.length ? h("p", { class: "muted" }, "Autres intervenants conservés tels quels : " + others.join(", ") + ".") : null);
+}
+
+/* =========================================================================
+   PAGE : MÉDIAS
+   ========================================================================= */
+const uploads = {};   // fichier -> progression (0..1)
+
+function randomId() { const a = new Uint8Array(16); crypto.getRandomValues(a); return [...a].map((b) => b.toString(16).padStart(2, "0")).join(""); }
+
+async function uploadFile(file, fname, onProgress) {
+  const id = randomId();
+  let offset = 0;
+  do {
+    const chunk = file.slice(offset, offset + CHUNK);
+    let tries = 0, d;
+    for (;;) {
+      try {
+        d = await api("upload", { id, offset, size: file.size, name: fname }, { method: "POST", body: chunk, headers: { "Content-Type": "application/octet-stream" } });
+        if (d.ok === false && d.received !== undefined) { offset = d.received; break; }
+        offset = d.received; break;
+      } catch (e) { if (++tries >= 4) throw e; await new Promise((r) => setTimeout(r, 500 * tries)); }
+    }
+    onProgress(file.size ? offset / file.size : 1);
+  } while (offset < file.size);
+  return id;
+}
+
+async function addMediaFiles(files) {
+  const ph = phase();
+  if (!Array.isArray(ph.media)) ph.media = [];
+  for (const file of files) {
+    const ext = extOf(file.name);
+    if (!MEDIA_EXT.includes(ext)) { toast("« " + file.name + " » : format ." + ext + " refusé par l'API.", "err"); continue; }
+    let fname = sanitizeFile(file.name);
+    const ex = P.medias[fname];
+    if (ex && ex.size !== file.size) { const b = fname.slice(0, fname.lastIndexOf(".")); fname = uniqueName(b, Object.keys(P.medias).map((n) => n.slice(0, n.lastIndexOf(".")))) + "." + ext; }
+    uploads[fname] = 0;
+    if (page === "medias") renderAll();
+    try {
+      const id = await uploadFile(file, fname, (p) => { uploads[fname] = p; const bar = document.querySelector('[data-up="' + CSS.escape(fname) + '"]'); if (bar) bar.style.width = (p * 100) + "%"; });
+      P.medias[fname] = { upload: id, size: file.size };
+      const logical = uniqueName(fname.slice(0, fname.lastIndexOf(".")), mediaOf(ph).map((m) => m.name));
+      ph.media.push({ name: logical, path: unc(P.name, fname), legend: "", page: 1, focus_top: [0, 0, 0, 0] });
+      sel.media = ph.media.length - 1;
+      toast("« " + fname + " » envoyé (" + fmtSize(file.size) + ").", "ok");
+    } catch (e) { toast("Envoi de « " + file.name + " » impossible : " + e.message, "err"); }
+    delete uploads[fname];
+    changed(true);
+  }
+}
+
+function mediaUrl(fname) {
+  const src = P.medias[fname];
+  if (!src) return null;
+  if (src.upload) return API + "?" + new URLSearchParams({ action: "media", upload: src.upload });
+  if (src.from_stream) return API + "?" + new URLSearchParams({ action: "media", stream: src.from_stream, file: fname });
+  return null;
+}
+
+function mediaPreview(m) {
+  const f = baseName(m.path), e = extOf(f), url = mediaUrl(f);
+  if (!url) return h("div", { class: "preview" }, h("span", { class: "muted" }, "Fichier non disponible : utilisez « Remplacer le fichier… »."));
+  if (IMAGE_EXT.includes(e)) return h("div", { class: "preview" }, h("img", { src: url, alt: "" }));
+  if (["mp4", "webm"].includes(e)) return h("div", { class: "preview" }, h("video", { src: url, controls: true, preload: "metadata" }));
+  if (e === "pdf") return h("div", { class: "preview" }, h("iframe", { src: url + "#page=" + (isInt(m.page) ? m.page : 1), title: "Aperçu PDF" }));
+  if (e === "txt") { const pre = h("pre", { class: "mono", style: "padding:12px;margin:0;max-height:360px;overflow:auto;width:100%;white-space:pre-wrap" }, "…"); fetch(url).then((r) => r.arrayBuffer()).then((b) => { pre.textContent = decodeText(b).slice(0, 20000); }); return h("div", { class: "preview" }, pre); }
+  return h("div", { class: "preview" }, h("a", { href: url, target: "_blank", rel: "noopener", style: "color:var(--accent)" }, "Ouvrir « " + f + " »"));
+}
+
+function pageMedias() {
+  const ph = phase(), media = mediaOf(ph);
+  if (sel.media === null || sel.media >= media.length) sel.media = media.length ? 0 : null;
+  const picker = h("input", { type: "file", multiple: true, style: "display:none", accept: MEDIA_EXT.map((e) => "." + e).join(","), onchange: (e) => addMediaFiles([...e.target.files]) });
+  const drop = h("div", { class: "drop" }, "Glissez des fichiers ici ou ", h("button", { class: "small", onclick: () => picker.click() }, "Importer…"), picker);
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addMediaFiles([...e.dataTransfer.files]); });
+
+  const pending = Object.keys(uploads).map((f) => h("div", { style: "margin-top:8px" }, h("div", { class: "muted" }, "Envoi de " + f + "…"), h("div", { class: "progress" }, h("div", { "data-up": f, style: "width:" + (uploads[f] * 100) + "%" }))));
+  const list = h("div", { class: "list" }, media.map((m, i) => {
+    const f = baseName(m.path), ok = !!P.medias[f];
+    return h("div", { class: "item" + (i === sel.media ? " on" : ""), onclick: () => { sel.media = i; renderAll(); } },
+      h("span", { class: "dot " + (ok ? "ok" : "warn"), title: ok ? "fichier disponible" : "fichier absent" }),
+      h("span", { class: "t" }, h("b", {}, String(m.name ?? "")), h("br"), h("span", { class: "muted mono" }, f)));
+  }), media.length ? null : h("p", { class: "muted" }, "Aucun média dans cette phase."));
+
+  let detail = h("div", { class: "card empty" }, "Sélectionnez ou importez un média.");
+  if (sel.media !== null) {
+    const m = media[sel.media], f = baseName(m.path), fixed = P.fixedPaths.includes(m.path);
+    const replIn = h("input", { type: "file", style: "display:none", accept: MEDIA_EXT.map((e) => "." + e).join(","), onchange: async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      if (!MEDIA_EXT.includes(extOf(file.name))) return toast("Format refusé par l'API.", "err");
+      const fname = extOf(file.name) === extOf(f) ? f : sanitizeFile(file.name);
+      uploads[fname] = 0; renderAll();
+      try { const id = await uploadFile(file, fname, (p) => { const bar = document.querySelector('[data-up="' + CSS.escape(fname) + '"]'); if (bar) bar.style.width = (p * 100) + "%"; });
+        P.medias[fname] = { upload: id, size: file.size };
+        if (fname !== f) m.path = unc(P.name, fname);
+        toast("Fichier remplacé.", "ok");
+      } catch (err) { toast(err.message, "err"); }
+      delete uploads[fname]; changed(true);
+    } });
+    const renameMedia = (v) => {
+      const old = m.name; v = v.trim();
+      if (!v || v === old) { m.name = old; return renderAll(); }
+      if (media.some((x, j) => j !== sel.media && x.name === v)) { m.name = old; toast("Un média porte déjà ce nom.", "err"); return renderAll(); }
+      m.name = v;
+      let n = 0; for (const s of scenesOf(ph)) if (s.media === old) { s.media = v; n++; }
+      changed(true); if (n) toast(n + " scène(s) mise(s) à jour.");
+    };
+    const ft = Array.isArray(m.focus_top) ? m.focus_top : (m.focus_top = [0, 0, 0, 0]);
+    detail = h("div", { class: "card" },
+      h("div", { class: "grid2" },
+        field("Nom logique (utilisé par les scènes)", h("input", { value: String(m.name ?? ""), onchange: (e) => renameMedia(e.target.value) })),
+        field("Légende (legend)", bindText(m, "legend"))),
+      h("div", { class: "grid4", style: "margin-top:12px;grid-template-columns:repeat(5,minmax(0,1fr))" },
+        field("Page", bindNum(m, "page", { int: true, min: 1, step: 1 })),
+        ...[0, 1, 2, 3].map((k) => field("focus_top[" + k + "]", bindNum(ft, k)))),
+      h("p", { class: "muted", style: "margin-top:6px" }, "focus_top : 4 nombres, enregistrés tels quels (signification non documentée)."),
+      h("div", { style: "margin-top:10px" }, field("Chemin (path)", h("input", { value: String(m.path ?? ""), class: "mono", readonly: !fixed, onchange: (e) => {
+        const i = P.fixedPaths.indexOf(m.path); m.path = e.target.value; if (i >= 0) P.fixedPaths[i] = m.path; changed(true); } }))),
+      h("div", { class: "row", style: "margin-top:8px" },
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: fixed, onchange: (e) => {
+          if (e.target.checked) P.fixedPaths.push(m.path); else P.fixedPaths = P.fixedPaths.filter((x) => x !== m.path);
+          changed(true); } }), "Chemin personnalisé (sinon recalculé : \\\\hôte\\partage\\stream\\medias\\fichier)")),
+      h("div", { class: "row", style: "margin:12px 0" },
+        h("span", { class: "muted" }, "Fichier : ", h("span", { class: "mono" }, f), P.medias[f] && P.medias[f].size !== undefined ? " (" + fmtSize(P.medias[f].size) + ")" : ""),
+        h("div", { class: "grow", style: "flex:1" }), replIn,
+        h("button", { onclick: () => replIn.click() }, "Remplacer le fichier…"),
+        h("button", { class: "danger", onclick: async () => {
+          const used = scenesOf(ph).filter((s) => s.media === m.name);
+          if (!(await confirmBox("Supprimer le média « " + m.name + " » ?", used.length ? used.length + " scène(s) l'utilisent : leur média sera vidé. Le fichier n'est pas supprimé du Raspberry Pi." : "Le fichier n'est pas supprimé du Raspberry Pi.", "Supprimer", "danger"))) return;
+          for (const s of used) s.media = "";
+          media.splice(sel.media, 1); sel.media = null; changed(true);
+        } }, "Supprimer")),
+      mediaPreview(m));
+  }
+  return h("div", {},
+    h("h1", {}, "Médias — " + pid(cur)),
+    h("p", { class: "muted" }, "Les fichiers sont envoyés au Raspberry Pi dans une zone d'attente ; ils sont copiés dans " + "<stream>/medias/ seulement à l'export."),
+    h("div", { class: "split" }, h("div", {}, h("div", { class: "card" }, drop, pending), list), detail));
+}
+
+/* =========================================================================
+   PAGE : SUPERSOURCE
+   ========================================================================= */
+const BOX_COLORS = ["var(--b1)", "var(--b2)", "var(--b3)", "var(--b4)"];
+const ss = { grid: true, snap: true, step: 1 };
+
+function pageSuperSource() {
+  const ph = phase(), views = viewsOf(ph), names = Object.keys(views);
+  if (!sel.view || !(sel.view in views)) sel.view = names[0] || null;
+  const toolbar = h("div", { class: "row", style: "margin-bottom:12px" },
+    h("label", { class: "row muted" }, "Vue", selectOf(names, sel.view, (v) => { sel.view = v; renderAll(); })),
+    h("button", { onclick: async () => {
+      const n = await promptBox("Nouvelle vue", "Nom de la vue", uniqueName("vue", names), (v) => !v ? "Nom vide." : v in views ? "Cette vue existe déjà." : "");
+      if (!n) return; if (!isObj(ph.views)) ph.views = {}; ph.views[n] = newView(); sel.view = n; changed(true); } }, "Nouvelle"),
+    h("button", { disabled: !sel.view, onclick: async () => {
+      const n = await promptBox("Dupliquer la vue", "Nom de la copie", uniqueName(sel.view + "_copie", names), (v) => !v ? "Nom vide." : v in views ? "Cette vue existe déjà." : "");
+      if (!n) return; ph.views[n] = clone(views[sel.view]); sel.view = n; changed(true); } }, "Dupliquer"),
+    h("button", { disabled: !sel.view, onclick: async () => {
+      const old = sel.view;
+      const n = await promptBox("Renommer la vue", "Nouveau nom", old, (v) => !v ? "Nom vide." : v !== old && v in views ? "Cette vue existe déjà." : "");
+      if (!n || n === old) return;
+      const o = {}; for (const [k, v] of Object.entries(ph.views)) o[k === old ? n : k] = v; ph.views = o;
+      let c = 0; for (const s of scenesOf(ph)) if (s.view === old) { s.view = n; c++; }
+      sel.view = n; changed(true); if (c) toast(c + " scène(s) mise(s) à jour."); } }, "Renommer…"),
+    h("button", { class: "danger", disabled: !sel.view, onclick: async () => {
+      const used = scenesOf(ph).filter((s) => s.view === sel.view).length;
+      if (!(await confirmBox("Supprimer la vue « " + sel.view + " » ?", used ? used + " scène(s) l'utilisent : elles seront signalées en erreur jusqu'à ce que vous choisissiez une autre vue." : "Aucune scène ne l'utilise.", "Supprimer", "danger"))) return;
+      delete ph.views[sel.view]; sel.view = null; changed(true); } }, "Supprimer"));
+  if (!sel.view) return h("div", {}, h("h1", {}, "SuperSource — " + pid(cur)), toolbar, h("div", { class: "card empty" }, "Aucune vue."));
+
+  const v = views[sel.view];
+  if (!Array.isArray(v.boxes)) return h("div", {}, h("h1", {}, "SuperSource"), toolbar, h("div", { class: "card" }, "« boxes » n'est pas une liste.", h("button", { onclick: () => { v.boxes = [0, 1, 2, 3].map(newBox); changed(true); } }, "Réparer les boxes")));
+  const boxesOk = v.boxes.length === 4 && v.boxes.every((b, i) => isObj(b) && b.box === i + 1);
+  if (sel.box >= v.boxes.length) sel.box = 0;
+
+  /* --- canevas --- */
+  const wrap = h("div", { class: "ss-wrap" });
+  const grid = h("canvas", { class: "ss-grid" });
+  wrap.append(grid);
+  const boxEls = [];
+  const geom = (b) => {
+    const s = isNum(b.size) ? b.size : 1, x = isNum(b.x) ? b.x : 0, y = isNum(b.y) ? b.y : 0;
+    const cx = (x + SS.W / 2) / SS.W, cy = (SS.H / 2 - y) / SS.H;           // centre en fraction du cadre
+    const full = { l: cx - s / 2, t: cy - s / 2, w: s, h: s };
+    if (b.crop_enable !== true) return { full, vis: full };
+    const u = s / SS.W, uy = s / SS.H;                                        // une unité de crop en fraction
+    const cl = (+b.crop_left || 0) * u, cr = (+b.crop_right || 0) * u, ct = (+b.crop_top || 0) * uy, cb = (+b.crop_bottom || 0) * uy;
+    return { full, vis: { l: full.l + cl, t: full.t + ct, w: Math.max(0, s - cl - cr), h: Math.max(0, s - ct - cb) } };
+  };
+  const place = () => {
+    v.boxes.forEach((b, i) => {
+      const el = boxEls[i]; if (!el) return;
+      const g = geom(b);
+      Object.assign(el.box.style, { left: g.vis.l * 100 + "%", top: g.vis.t * 100 + "%", width: g.vis.w * 100 + "%", height: g.vis.h * 100 + "%" });
+      Object.assign(el.full.style, { left: g.full.l * 100 + "%", top: g.full.t * 100 + "%", width: g.full.w * 100 + "%", height: g.full.h * 100 + "%", display: b.crop_enable === true ? "" : "none" });
+      el.box.className = "ss-box" + (b.on_air === true ? "" : " off") + (i === sel.box ? " sel" : "");
+      // Étiquette ramenée dans le cadre visible quand la box déborde.
+      el.lbl.style.left = (g.vis.w > 0 ? Math.min(Math.max(0, -g.vis.l), Math.max(0, 1 - g.vis.l - 0.12)) / g.vis.w * 100 : 0) + "%";
+      el.lbl.style.top = (g.vis.h > 0 ? Math.min(Math.max(0, -g.vis.t), Math.max(0, 1 - g.vis.t - 0.06)) / g.vis.h * 100 : 0) + "%";
+      el.lbl.textContent = "Box " + (i + 1) + " · src " + (b.source ?? "") + (b.on_air === true ? "" : " (off)");
+    });
+  };
+  // Box 1 au premier plan : on dessine 4, 3, 2 puis 1.
+  [...v.boxes.keys()].reverse().forEach((i) => {
+    const b = v.boxes[i]; if (!isObj(b)) return;
+    const col = BOX_COLORS[i % 4];
+    const full = h("div", { class: "ss-full", style: "border-color:" + col });
+    const lbl = h("span", { class: "lbl", style: "background:" + col });
+    const rs = h("div", { class: "rs", title: "Redimensionner (size)" });
+    const box = h("div", { class: "ss-box", style: "border-color:" + col + ";background:color-mix(in srgb, " + col + " 18%, transparent)" }, lbl, rs);
+    boxEls[i] = { box, full, lbl };
+    wrap.append(full, box);
+    box.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      sel.box = i; place(); renderForm();
+      const rect = wrap.getBoundingClientRect(), resize = e.target === rs;
+      const sx = e.clientX, sy = e.clientY, x0 = +b.x || 0, y0 = +b.y || 0, s0 = isNum(b.size) ? b.size : 1;
+      box.setPointerCapture(e.pointerId);
+      const moveFn = (ev) => {
+        const free = ev.altKey || !ss.snap;
+        if (resize) {
+          const g = geom(b).full, cx = (g.l + g.w / 2) * rect.width + rect.left, cy = (g.t + g.h / 2) * rect.height + rect.top;
+          let s = Math.max(Math.abs(ev.clientX - cx) / rect.width, Math.abs(ev.clientY - cy) / rect.height) * 2;
+          if (!free) s = Math.round(s / 0.05) * 0.05;
+          b.size = round2(Math.min(4, Math.max(0.05, s)));
+        } else {
+          let x = x0 + (ev.clientX - sx) / rect.width * SS.W, y = y0 - (ev.clientY - sy) / rect.height * SS.H;
+          if (!free) { x = Math.round(x / ss.step) * ss.step; y = Math.round(y / ss.step) * ss.step; }
+          b.x = round2(x); b.y = round2(y);
+        }
+        place(); syncForm(); changed();
+      };
+      const up = () => { box.removeEventListener("pointermove", moveFn); box.removeEventListener("pointerup", up); box.removeEventListener("pointercancel", up); pushHistory(); };
+      box.addEventListener("pointermove", moveFn); box.addEventListener("pointerup", up); box.addEventListener("pointercancel", up);
+    });
+  });
+  const drawGrid = () => {
+    const r = wrap.getBoundingClientRect(); if (!r.width) return;
+    grid.width = r.width; grid.height = r.height;
+    const c = grid.getContext("2d"); c.clearRect(0, 0, r.width, r.height);
+    if (!ss.grid) return;
+    const st = Math.max(0.25, ss.step);
+    c.strokeStyle = "rgba(255,255,255,.06)";
+    for (let x = -SS.W / 2; x <= SS.W / 2; x += st) { const px = (x + SS.W / 2) / SS.W * r.width; c.beginPath(); c.moveTo(px, 0); c.lineTo(px, r.height); c.stroke(); }
+    for (let y = -SS.H / 2; y <= SS.H / 2; y += st) { const py = (SS.H / 2 - y) / SS.H * r.height; c.beginPath(); c.moveTo(0, py); c.lineTo(r.width, py); c.stroke(); }
+    c.strokeStyle = "rgba(255,255,255,.22)";
+    c.beginPath(); c.moveTo(r.width / 2, 0); c.lineTo(r.width / 2, r.height); c.moveTo(0, r.height / 2); c.lineTo(r.width, r.height / 2); c.stroke();
+  };
+  new ResizeObserver(drawGrid).observe(wrap);
+
+  /* --- formulaire de la box --- */
+  const form = h("div", {});
+  let inputs = {};
+  const syncForm = () => { const b = v.boxes[sel.box]; for (const k of ["x", "y", "size"]) if (inputs[k] && document.activeElement !== inputs[k]) inputs[k].value = b[k]; };
+  const renderForm = () => {
+    const b = v.boxes[sel.box];
+    if (!isObj(b)) { form.replaceChildren(h("p", {}, "Box invalide.")); return; }
+    inputs = {};
+    const num = (k, o) => { const el = bindNum(b, k, Object.assign({ after: place }, o || {})); inputs[k] = el; return el; };
+    form.replaceChildren(
+      h("h2", { style: "color:" + BOX_COLORS[sel.box % 4] }, "Box " + (sel.box + 1)),
+      h("div", { class: "row", style: "gap:18px;margin-bottom:10px" }, bindCheck(b, "on_air", "À l'antenne (on_air)", place), bindCheck(b, "crop_enable", "Crop activé", place)),
+      h("div", { class: "grid4" },
+        field("Source", bindText(b, "source", { oninput: (e) => { b.source = e.target.value; changed(); place(); } })),
+        field("Taille (size)", num("size", { step: 0.01, min: 0 })), field("x", num("x", { step: 0.01 })), field("y", num("y", { step: 0.01 }))),
+      h("div", { class: "grid4", style: "margin-top:10px" },
+        field("crop_top", num("crop_top", { step: 0.01, min: 0 })), field("crop_bottom", num("crop_bottom", { step: 0.01, min: 0 })),
+        field("crop_left", num("crop_left", { step: 0.01, min: 0 })), field("crop_right", num("crop_right", { step: 0.01, min: 0 }))),
+      h("div", { class: "row", style: "margin-top:10px" }, h("button", { onclick: () => {
+        Object.assign(b, { size: 1, x: 0, y: 0, crop_enable: false, crop_top: 0, crop_bottom: 0, crop_left: 0, crop_right: 0 }); changed(true); } }, "Réinitialiser la box")));
+  };
+  renderForm(); place();
+
+  const easings = [...new Set(VERIFIED_EASINGS.concat(isStr(v.transition_easing) ? [v.transition_easing] : []))];
+  return h("div", {},
+    h("h1", {}, "SuperSource — " + pid(cur)), toolbar,
+    !boxesOk ? h("div", { class: "card", style: "border-color:var(--err)" }, "Cette vue n'a pas exactement les boxes 1, 2, 3, 4 dans l'ordre. ",
+      h("button", { onclick: () => { const by = {}; for (const b of v.boxes) if (isObj(b) && isInt(b.box) && b.box >= 1 && b.box <= 4 && !by[b.box]) by[b.box] = b; v.boxes = [0, 1, 2, 3].map((i) => by[i + 1] || Object.assign(newBox(i), { on_air: false })); changed(true); } }, "Réparer les boxes")) : null,
+    h("div", { class: "split", style: "grid-template-columns: minmax(0, 1fr) 380px" },
+      h("div", { class: "card" }, wrap,
+        h("div", { class: "row", style: "margin-top:10px" },
+          h("label", { class: "check" }, h("input", { type: "checkbox", checked: ss.grid, onchange: (e) => { ss.grid = e.target.checked; drawGrid(); } }), "Grille"),
+          h("label", { class: "check" }, h("input", { type: "checkbox", checked: ss.snap, onchange: (e) => { ss.snap = e.target.checked; } }), "Magnétisme"),
+          h("label", { class: "row muted" }, "Pas", selectOf(["0.25", "0.5", "1", "2"], String(ss.step), (x) => { ss.step = +x; drawGrid(); })),
+          h("span", { class: "kbd" }, "Alt = déplacement libre")),
+        h("p", { class: "muted", style: "margin-top:8px" }, "Aperçu approximatif (cadre 32 × 18 unités, origine au centre) : les valeurs numériques font foi et sont enregistrées telles quelles.")),
+      h("div", {},
+        h("div", { class: "card" }, h("h2", {}, "Vue « " + sel.view + " »"),
+          h("div", { class: "grid2" }, field("Transition (ms)", bindNum(v, "transition_rate_ms", { int: true, min: 0, step: 50 })),
+            field("Courbe", selectOf(easings, v.transition_easing, (x) => { v.transition_easing = x; changed(); })))),
+        h("div", { class: "card" }, h("div", { class: "row", style: "margin-bottom:10px" }, v.boxes.map((b, i) => h("button", { class: "small" + (i === sel.box ? " primary" : ""), onclick: () => { sel.box = i; renderAll(); } }, "Box " + (i + 1)))), form))));
+}
+
+/* =========================================================================
+   PAGE : SCÈNES
+   ========================================================================= */
+function pageScenes() {
+  const ph = phase();
+  if (!Array.isArray(ph.scenes)) ph.scenes = [];
+  const sc = ph.scenes, views = Object.keys(viewsOf(ph)), medias = mediaOf(ph).map((m) => m.name).filter(isStr), themes = themesOf(ph), texts = Object.keys(P.prompteurs).sort(natCmp);
+  const move = (i, d) => { const j = i + d; if (j < 0 || j >= sc.length) return; [sc[i], sc[j]] = [sc[j], sc[i]]; changed(true); };
+  return h("div", {},
+    h("h1", {}, "Scènes — " + pid(cur)),
+    h("p", { class: "muted" }, "Chaque scène associe une vue SuperSource, un média (facultatif), un thème et un texte de prompteur (facultatif)."),
+    h("div", { class: "card" },
+      sc.length ? h("table", {}, h("tr", {}, h("th", { style: "width:34px" }, "#"), h("th", {}, "Nom"), h("th", {}, "Vue"), h("th", {}, "Média"), h("th", {}, "Thème"), h("th", {}, "Prompteur"), h("th", {})),
+        sc.map((s, i) => isObj(s) ? h("tr", {},
+          h("td", { class: "muted" }, i + 1),
+          h("td", {}, bindText(s, "name")),
+          h("td", {}, selectOf(views, s.view, (x) => { s.view = x; changed(true); })),
+          h("td", {}, selectOf(medias, s.media, (x) => { s.media = x; changed(true); }, "— aucun —")),
+          h("td", {}, selectOf(themes, s.theme, (x) => { s.theme = x; changed(true); })),
+          h("td", {}, selectOf(texts, s.prompteur, (x) => { s.prompteur = x; changed(true); }, "— aucun —")),
+          h("td", { style: "white-space:nowrap;text-align:right" },
+            h("button", { class: "small", disabled: i === 0, onclick: () => move(i, -1) }, "↑"), " ",
+            h("button", { class: "small", disabled: i === sc.length - 1, onclick: () => move(i, 1) }, "↓"), " ",
+            h("button", { class: "small", onclick: () => { const c = clone(s); c.name = uniqueName(String(s.name) + " (copie)", sc.map((x) => x.name), " "); sc.splice(i + 1, 0, c); changed(true); } }, "Dupliquer"), " ",
+            h("button", { class: "small danger", onclick: () => { sc.splice(i, 1); changed(true); } }, "×"))) : h("tr", {}, h("td", { colspan: 7 }, "Scène invalide (non modifiable ici).")))) : h("p", { class: "muted" }, "Aucune scène."),
+      h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "primary", onclick: () => {
+        sc.push({ name: uniqueName("scène " + (sc.length + 1), sc.map((x) => x.name)), view: views[0] || "", media: "", theme: themes[0] || "", prompteur: "" }); changed(true); } }, "Ajouter une scène"))));
+}
+
+/* =========================================================================
+   PAGE : THÈMES
+   ========================================================================= */
+function pageThemes() {
+  const ph = phase();
+  if (!Array.isArray(ph.themes)) ph.themes = [];
+  const th = ph.themes;
+  const rename = (i, v) => {
+    const old = th[i]; v = v.trim();
+    if (!v || v === old) return renderAll();
+    if (th.includes(v)) { toast("Ce thème existe déjà.", "err"); return renderAll(); }
+    th[i] = v; let c = 0; for (const s of scenesOf(ph)) if (s.theme === old) { s.theme = v; c++; }
+    changed(true); if (c) toast(c + " scène(s) mise(s) à jour.");
+  };
+  return h("div", {},
+    h("h1", {}, "Thèmes — " + pid(cur)),
+    h("div", { class: "card", style: "max-width:560px" },
+      h("div", { class: "list" }, th.map((t, i) => h("div", { class: "row" },
+        h("input", { value: String(t), style: "flex:1", onchange: (e) => rename(i, e.target.value) }),
+        h("span", { class: "muted" }, scenesOf(ph).filter((s) => s.theme === t).length + " scène(s)"),
+        h("button", { class: "small danger", onclick: async () => {
+          const used = scenesOf(ph).filter((s) => s.theme === t).length;
+          if (used && !(await confirmBox("Supprimer « " + t + " » ?", used + " scène(s) l'utilisent et seront signalées en erreur.", "Supprimer", "danger"))) return;
+          th.splice(i, 1); changed(true); } }, "Supprimer")))),
+      h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "primary", onclick: async () => {
+        const n = await promptBox("Nouveau thème", "Nom", "", (v) => !v ? "Nom vide." : th.includes(v) ? "Ce thème existe déjà." : "");
+        if (n) { th.push(n); changed(true); } } }, "Ajouter un thème"))));
+}
+
+/* =========================================================================
+   PAGE : PROMPTEUR
+   ========================================================================= */
+function pagePrompteur() {
+  const names = Object.keys(P.prompteurs).sort(natCmp);
+  if (!sel.prompteur || !(sel.prompteur in P.prompteurs)) sel.prompteur = names[0] || null;
+  const checkName = (v, old) => { const n = /\.txt$/i.test(v) ? v : v + ".txt"; return !SAFE_FILE.test(n) || PROTECTED.includes(n.toLowerCase()) ? "Lettres, chiffres, espace, . _ - ( ) uniquement." : n !== old && n in P.prompteurs ? "Ce fichier existe déjà." : ""; };
+  const withTxt = (v) => /\.txt$/i.test(v) ? v : v + ".txt";
+  const picker = h("input", { type: "file", multiple: true, accept: ".txt,text/plain", style: "display:none", onchange: async (e) => {
+    for (const f of e.target.files) {
+      let n = sanitizeFile(f.name); if (!/\.txt$/i.test(n)) { toast("« " + f.name + " » n'est pas un .txt.", "err"); continue; }
+      if (n in P.prompteurs) n = uniqueName(n.slice(0, -4), names.map((x) => x.slice(0, -4))) + ".txt";
+      P.prompteurs[n] = decodeText(await f.arrayBuffer()).replace(/\r\n?/g, "\n"); sel.prompteur = n;
+    }
+    changed(true);
+  } });
+  const ph = phase();
+  let editor = h("div", { class: "card empty" }, "Créez ou importez un texte.");
+  if (sel.prompteur) {
+    const name = sel.prompteur;
+    const ta = h("textarea", { rows: 16, value: P.prompteurs[name], oninput: (e) => { P.prompteurs[name] = e.target.value; changed(); count.textContent = e.target.value.length + " caractère(s)"; } });
+    const count = h("span", { class: "muted" }, P.prompteurs[name].length + " caractère(s)");
+    const usedBy = [];
+    P.phases.forEach((p, i) => scenesOf(p).forEach((s) => { if (s.prompteur === name) usedBy.push(pid(i) + " › " + s.name); }));
+    const sceneNames = scenesOf(ph).map((s) => s.name).filter(isStr);
+    editor = h("div", { class: "card" },
+      h("div", { class: "row", style: "margin-bottom:10px" }, h("h2", { style: "margin:0;flex:1" }, name),
+        h("button", { onclick: async () => {
+          const n = await promptBox("Renommer", "Nom du fichier", name, (v) => checkName(withTxt(v), name));
+          if (!n || withTxt(n) === name) return; const nn = withTxt(n);
+          P.prompteurs[nn] = P.prompteurs[name]; delete P.prompteurs[name];
+          let c = 0; for (const p of P.phases) for (const s of scenesOf(p)) if (s.prompteur === name) { s.prompteur = nn; c++; }
+          sel.prompteur = nn; changed(true); if (c) toast(c + " scène(s) mise(s) à jour."); } }, "Renommer…"),
+        h("button", { class: "danger", onclick: async () => {
+          if (!(await confirmBox("Supprimer « " + name + " » ?", (usedBy.length ? usedBy.length + " scène(s) l'utilisent et seront signalées. " : "") + "Le fichier déjà présent sur le Raspberry Pi n'est pas supprimé.", "Supprimer", "danger"))) return;
+          delete P.prompteurs[name]; sel.prompteur = null; changed(true); } }, "Supprimer")),
+      ta, h("div", { class: "row", style: "margin-top:6px" }, count, h("span", { class: "muted" }, "· Chaque ligne est séparée par « • » dans le bandeau.")),
+      h("div", { class: "row", style: "margin-top:14px" },
+        h("span", { class: "muted" }, "Associer à la scène de " + pid(cur) + " :"),
+        selectOf(sceneNames, "", (x) => { const s = scenesOf(ph).find((y) => y.name === x); if (s) { s.prompteur = name; changed(true); toast("Scène « " + x + " » associée."); } }, "— choisir —")),
+      h("p", { class: "muted", style: "margin-top:8px" }, usedBy.length ? "Utilisé par : " + usedBy.join(", ") : "Utilisé par aucune scène."));
+  }
+  return h("div", {},
+    h("h1", {}, "Prompteur"),
+    h("p", { class: "muted" }, "Textes exportés dans <stream>/" + INFO.prompteur_dirname + "/ (UTF-8). Ils sont partagés par toutes les phases du stream."),
+    h("div", { class: "split" },
+      h("div", {}, h("div", { class: "card" }, h("div", { class: "row" },
+        h("button", { class: "primary", onclick: async () => {
+          const n = await promptBox("Nouveau texte", "Nom du fichier", uniqueName("texte", names.map((x) => x.slice(0, -4))) + ".txt", (v) => checkName(withTxt(v)));
+          if (!n) return; P.prompteurs[withTxt(n)] = ""; sel.prompteur = withTxt(n); changed(true); } }, "Nouveau"),
+        picker, h("button", { onclick: () => picker.click() }, "Importer .txt…"))),
+        h("div", { class: "list" }, names.map((n) => h("div", { class: "item" + (n === sel.prompteur ? " on" : ""), onclick: () => { sel.prompteur = n; renderAll(); } }, h("span", { class: "t mono" }, n))))),
+      editor));
+}
+
+/* =========================================================================
+   PAGE : JSON ET VALIDATION
+   ========================================================================= */
+function highlight(text) {
+  const frag = document.createDocumentFragment();
+  const re = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) frag.append(text.slice(last, m.index));
+    const cls = m[1] ? (m[2] ? "j-k" : "j-s") : m[3] ? "j-b" : "j-n";
+    frag.append(h("span", { class: cls }, m[1] || m[3] || m[4]));
+    if (m[2]) frag.append(m[2]);
+    last = re.lastIndex;
+  }
+  frag.append(text.slice(last));
+  return frag;
+}
+function issuesList(list) {
+  if (!list.length) return h("p", { style: "color:var(--ok)" }, "Aucun problème détecté.");
+  const order = { error: 0, warning: 1, info: 2 };
+  return h("ul", { class: "issues" }, list.slice().sort((a, b) => order[a.sev] - order[b.sev]).map((i) =>
+    h("li", { class: i.sev }, h("div", { class: "loc" }, { error: "ERREUR", warning: "AVERTISSEMENT", info: "INFO" }[i.sev] + " · " + i.loc), i.msg)));
+}
+function pageJson() {
+  const text = dumps(phase());
+  const fileIn = h("input", { type: "file", accept: ".json", style: "display:none", onchange: async (e) => {
+    if (await confirmBox("Remplacer " + pid(cur) + " ?", "Le contenu de la phase sera remplacé par le fichier choisi (annulable avec Ctrl+Z).", "Remplacer")) importPhaseFile(e.target.files[0], "replace"); } });
+  const issues = validateProject(), c = countIssues(issues);
+  return h("div", {},
+    h("h1", {}, "JSON et validation"),
+    h("div", { class: "split", style: "grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr)" },
+      h("div", { class: "card" },
+        h("div", { class: "row", style: "margin-bottom:10px" }, h("b", { class: "mono", style: "flex:1" }, P.name + "/phases/" + pid(cur) + "/" + pfile(cur)),
+          h("button", { class: "small", onclick: () => navigator.clipboard.writeText(text).then(() => toast("JSON copié."), () => toast("Copie impossible.", "err")) }, "Copier"),
+          h("button", { class: "small", onclick: () => { const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "application/json" })), download: pfile(cur) }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); } }, "Télécharger"),
+          fileIn, h("button", { class: "small", onclick: () => fileIn.click() }, "Remplacer depuis un fichier…")),
+        h("pre", { class: "json mono" }, highlight(text))),
+      h("div", { class: "card" }, h("h2", {}, "Validation du stream"),
+        h("div", { class: "row", style: "margin-bottom:10px" }, h("span", { class: "badge error" }, c.error + " erreur(s)"), h("span", { class: "badge warning" }, c.warning + " avertissement(s)"), h("span", { class: "badge info" }, c.info + " info(s)")),
+        h("p", { class: "muted" }, "L'export est bloqué tant qu'il reste des erreurs."),
+        issuesList(issues))));
+}
+
+/* =========================================================================
+   PAGE : EXPORT
+   ========================================================================= */
+const exportOpts = { legacy_phase_json: false, disable_orphan_phases: true };
+let lastReport = null;
+
+function exportPayload(dry) {
+  refreshPaths();
+  const medias = {};
+  for (const f of referencedFiles()) {
+    const s = P.medias[f];
+    medias[f] = !s ? null : s.upload ? s.upload : s.from_stream && s.from_stream !== P.name ? { from_stream: s.from_stream } : null;
+  }
+  return { stream: P.name, dry_run: dry, options: exportOpts, phases: P.phases.map(dumps), prompteurs: P.prompteurs, medias };
+}
+async function runExport(dry) {
+  const issues = validateProject(), c = countIssues(issues);
+  if (c.error) { toast("Export annulé : le projet contient " + c.error + " erreur(s). Voir la page JSON et validation.", "err"); return go("json"); }
+  if (Object.keys(uploads).length) return toast("Attendez la fin des envois de médias.", "err");
+  if (!dry && !(await confirmBox("Exporter « " + P.name + " » ?", "Les fichiers seront écrits dans \\\\" + INFO.host + "\\" + INFO.share_name + "\\" + P.name + ". Les fichiers remplacés sont d'abord sauvegardés dans _backups. state.json, state_media.json, state_view.json et command.txt ne sont jamais modifiés.", "Exporter"))) return;
+  try {
+    const d = await api("export", {}, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(exportPayload(dry)) });
+    lastReport = d;
+    if (!dry) {
+      dirty = false;
+      // Les médias exportés sont désormais dans le stream.
+      for (const f of referencedFiles()) if (P.medias[f]) P.medias[f] = { from_stream: P.name, size: P.medias[f].size };
+      P.origin = "server"; P.notes = [];
+      saveDraft();
+      toast("Export terminé : " + d.written.length + " fichier(s) écrit(s).", "ok");
+    }
+    renderAll();
+  } catch (e) { toast(e.message, "err"); }
+}
+function reportView(r) {
+  const sect = (title, arr, cls) => arr.length ? h("div", { style: "margin-top:10px" }, h("b", { class: cls || "" }, title + " (" + arr.length + ")"), h("ul", { class: "mono", style: "margin:4px 0" }, arr.map((x) => h("li", {}, x)))) : null;
+  const verb = r.dry_run ? "seraient" : "ont été";
+  return h("div", { class: "card", style: "border-color:" + (r.dry_run ? "var(--info)" : "var(--ok)") },
+    h("h2", {}, r.dry_run ? "Analyse (rien n'a été écrit)" : "Export terminé"),
+    h("p", {}, r.written.length + " fichier(s) " + verb + " écrit(s), " + r.unchanged.length + " inchangé(s), " + r.backed_up.length + " sauvegardé(s), " + r.removed.length + " retiré(s)."),
+    r.backup_dir ? h("p", { class: "muted" }, "Sauvegarde : " + r.stream + "/" + r.backup_dir) : null,
+    sect("Écrits", r.written), sect("Sauvegardés avant remplacement", r.backed_up), sect("Retirés", r.removed), sect("Avertissements", r.warnings, "warn"),
+    r.compat ? h("div", { style: "margin-top:12px" }, h("h2", {}, "Contrôle de compatibilité (relecture comme l'API)"),
+      h("table", {}, h("tr", {}, h("th", {}, "Phase"), h("th", {}, "Fichier"), h("th", {}, "JSON"), h("th", {}, "Vues"), h("th", {}, "4 boxes"), h("th", {}, "Scènes"), h("th", {}, "Médias manquants")),
+        r.compat.phases.map((p) => h("tr", {}, h("td", {}, p.id), h("td", { class: "mono" }, p.file), h("td", {}, p.json_ok ? "✔" : "✘"), h("td", {}, p.views), h("td", {}, p.boxes_ok ? "✔" : "✘"), h("td", {}, p.scenes), h("td", {}, p.missing_medias.join(", ") || "—"))))) : null);
+}
+function pageExport() {
+  const issues = validateProject(), c = countIssues(issues);
+  return h("div", {},
+    h("h1", {}, "Exporter vers le Raspberry Pi"),
+    h("div", { class: "card" },
+      h("p", {}, "Destination : ", h("b", { class: "mono" }, "\\\\" + INFO.host + "\\" + INFO.share_name + "\\" + P.name), h("span", { class: "muted" }, "  (" + (INFO.stream_root || "") + "/" + P.name + ")")),
+      !INFO.online ? h("p", { style: "color:var(--err)" }, "API injoignable : " + (INFO.error || "")) :
+        !INFO.root_ok ? h("p", { style: "color:var(--err)" }, "Dossier des streams introuvable sur le Raspberry Pi.") :
+        !INFO.root_writable ? h("p", { style: "color:var(--warn)" }, "Le serveur web n'a pas le droit d'écrire dans " + INFO.stream_root + " (voir le README : chown / groupe).") : null,
+      h("div", { style: "display:flex;flex-direction:column;gap:8px;margin:12px 0" },
+        bindCheck(exportOpts, "disable_orphan_phases", "Retirer le JSON des phases supprimées du projet (sauvegardé avant, dossier et state_view.json conservés)"),
+        bindCheck(exportOpts, "legacy_phase_json", "Écrire aussi phase.json (lu par l'action API « phase »)")),
+      c.error ? h("p", { style: "color:var(--err)" }, c.error + " erreur(s) de validation : l'export est bloqué. ", h("button", { class: "small", onclick: () => go("json") }, "Voir")) : null,
+      h("div", { class: "row" },
+        h("button", { onclick: () => runExport(true), disabled: !!c.error }, "Analyser (simulation)"),
+        h("button", { class: "primary", onclick: () => runExport(false), disabled: !!c.error }, "Exporter"))),
+    lastReport && lastReport.stream === P.name ? reportView(lastReport) : null,
+    h("div", { class: "card" }, h("h2", {}, "Garanties"),
+      h("ul", { class: "muted", style: "margin:0;padding-left:18px" },
+        h("li", {}, "state.json, state_media.json, state_view.json et command.txt ne sont jamais écrits, déplacés ni supprimés."),
+        h("li", {}, "Tout fichier remplacé ou retiré est d'abord copié dans <stream>/_backups/<date_heure>/ (30 dernières conservées)."),
+        h("li", {}, "Écriture atomique ; un fichier identique n'est pas réécrit."),
+        h("li", {}, "Aucune action de navigation de l'API n'est appelée ; votre api.php n'est pas modifié."))));
+}
+
+/* =========================================================================
+   DÉMARRAGE
+   ========================================================================= */
+$("t-phase").addEventListener("change", (e) => { cur = +e.target.value; sel.media = null; sel.view = null; changed(true); });
+$("t-undo").addEventListener("click", undo);
+$("t-redo").addEventListener("click", redo);
+$("t-export").addEventListener("click", () => go("export"));
+$("t-valid").addEventListener("click", () => P && go("json"));
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || $("dlg").open) return;
+  const k = e.key.toLowerCase();
+  const inText = /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.type !== "checkbox";
+  if (k === "z" && !e.shiftKey && !inText) { e.preventDefault(); undo(); }
+  else if ((k === "y" || (k === "z" && e.shiftKey)) && !inText) { e.preventDefault(); redo(); }
+  else if (k === "e") { e.preventDefault(); if (P) go("export"); }
+  else if (/^[1-9]$/.test(k)) { e.preventDefault(); go(PAGES[+k - 1][0]); }
+});
+window.addEventListener("beforeunload", (e) => { if (P && dirty) { saveDraft(); } });
+window.Generateur = { get project() { return P; }, get cur() { return cur; }, validate: validateProject, dumps, go, loadStream };
+
+resetHistory();
+renderAll();
+loadInfo().then(() => { if (page === "home") renderAll(); });
+</script>
+</body>
+</html>

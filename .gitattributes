@@ -1,0 +1,2 @@
+# Conserver les octets exacts (fins de ligne) : les tests comparent les JSON octet par octet
+* -text

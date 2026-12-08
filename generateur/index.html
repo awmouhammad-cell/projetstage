@@ -116,7 +116,7 @@ dialog::backdrop { background: #0009; }
     <button id="t-undo" title="Annuler (Ctrl+Z)">↶</button>
     <button id="t-redo" title="Rétablir (Ctrl+Y)">↷</button>
     <span id="t-valid" class="badge" title="Validation">—</span>
-    <span title="Connexion au Raspberry Pi"><span class="dot" id="t-dot"></span></span>
+    <span title="Dossier Stream"><span class="dot" id="t-dot"></span></span>
     <button class="primary" id="t-export">Exporter</button>
   </header>
   <nav id="nav"></nav>
@@ -130,7 +130,6 @@ dialog::backdrop { background: #0009; }
 /* =========================================================================
    CONSTANTES (identiques au logiciel Windows et à votre API PHP)
    ========================================================================= */
-const API = "generateur_api.php";
 const DEFAULT_TEMPLATE = "run_1people_1media";
 const PROTECTED = ["state.json", "state_media.json", "state_view.json", "command.txt"];
 const MEDIA_EXT = ["mp4", "avi", "mov", "mkv", "wmv", "flv", "webm", "jpg", "jpeg", "png", "gif", "bmp", "webp",
@@ -141,7 +140,6 @@ const VERIFIED_EASINGS = ["Linear"];
 const SS = { W: 32, H: 18, X: [-48, 48], Y: [-27, 27], SIZE: [0.07, 1], CROP_TB: 18, CROP_LR: 32 };
 const SAFE_NAME = /^[A-Za-z0-9_-]+$/;
 const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/;
-const CHUNK = 2 * 1024 * 1024;
 const DRAFT_KEY = "juststream_generateur_draft";
 const REFERENCE = {"template":"run_1people_1media","intv1":{"name":"momo","bgccolor":"336699","box":1},"media":[],"scenes":[],
   "views":{"intv1_only":{"transition_rate_ms":600,"transition_easing":"Linear","boxes":[
@@ -250,24 +248,123 @@ function decodeText(buf) {
 }
 
 /* =========================================================================
-   API
+   STOCKAGE : paramètres, dossier des streams (accès direct depuis Chrome ou
+   Edge), fichiers médias (IndexedDB du navigateur) et archive .zip.
+   Aucun serveur : tout se passe dans le navigateur.
    ========================================================================= */
-let INFO = { host: "10.1.1.94", share_name: "Stream", prompteur_dirname: "prompteur", root_ok: false, online: false };
+const CFG_KEY = "juststream_generateur_cfg";
+const CFG = Object.assign({ host: "10.1.1.94", share_name: "Stream", prompteur_dirname: "prompteur", backup_keep: 30 },
+  (() => { try { return JSON.parse(localStorage.getItem(CFG_KEY) || "{}"); } catch (e) { return {}; } })());
+const saveCfg = () => { try { localStorage.setItem(CFG_KEY, JSON.stringify(CFG)); } catch (e) { /* ignoré */ } };
+const unc = (stream, file) => "\\\\" + String(CFG.host).replace(/^[\\/]+|[\\/]+$/g, "") + "\\" + String(CFG.share_name).replace(/^[\\/]+|[\\/]+$/g, "") + "\\" + stream + "\\medias\\" + file;
+const FS_OK = typeof window.showDirectoryPicker === "function";
+const BACKUP_DIR = "_backups";
+const PHASE_RE = /^phase_.*\.json$/i;
+const MIME = { mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png",
+  gif: "image/gif", bmp: "image/bmp", webp: "image/webp", pdf: "application/pdf", txt: "text/plain" };
+const isProtected = (n) => PROTECTED.includes(String(n).toLowerCase());
+const ROOT = { handle: null, state: "none" };   // none | prompt | granted
 
-async function api(action, params, opts) {
-  const q = new URLSearchParams(Object.assign({ action }, params || {}));
-  const r = await fetch(API + "?" + q, Object.assign({ cache: "no-store", credentials: "same-origin" }, opts || {}));
-  let d = null;
-  try { d = await r.json(); } catch (e) { throw new Error("Réponse illisible de " + API + " (HTTP " + r.status + "). Le fichier PHP est-il bien installé ?"); }
-  if (!d.ok && r.status !== 409) throw new Error(d.error || ("Erreur HTTP " + r.status));
-  return d;
+/* ---------------------------------------------------------------- IndexedDB */
+let dbPromise = null;
+function db() {
+  return dbPromise || (dbPromise = new Promise((res, rej) => {
+    const r = indexedDB.open("juststream_generateur", 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("kv"); r.result.createObjectStore("blobs"); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
 }
-async function loadInfo() {
-  try { INFO = Object.assign(await api("info"), { online: true }); }
-  catch (e) { INFO.online = false; INFO.error = e.message; }
-  renderTop();
+async function idb(store, mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const tx = d.transaction(store, mode);
+    const req = fn(tx.objectStore(store));
+    tx.oncomplete = () => res(req ? req.result : undefined);
+    tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error || new Error("Stockage du navigateur indisponible."));
+  });
 }
-const unc = (stream, file) => "\\\\" + INFO.host.replace(/^[\\/]+|[\\/]+$/g, "") + "\\" + INFO.share_name.replace(/^[\\/]+|[\\/]+$/g, "") + "\\" + stream + "\\medias\\" + file;
+const kvGet = (k) => idb("kv", "readonly", (s) => s.get(k));
+const kvSet = (k, v) => idb("kv", "readwrite", (s) => s.put(v, k));
+const blobGet = (k) => idb("blobs", "readonly", (s) => s.get(k));
+const blobSet = (k, v) => idb("blobs", "readwrite", (s) => s.put(v, k));
+async function blobCleanup(keep) {
+  const keys = await idb("blobs", "readonly", (s) => s.getAllKeys());
+  for (const k of keys || []) if (!keep.has(k)) await idb("blobs", "readwrite", (s) => s.delete(k));
+}
+
+/* ------------------------------------------------------- dossier des streams */
+async function setRoot(handle, ask) {
+  ROOT.handle = handle; ROOT.state = "none";
+  if (!handle) return;
+  let p = handle.queryPermission ? await handle.queryPermission({ mode: "readwrite" }) : "granted";
+  if (p !== "granted" && ask) p = await handle.requestPermission({ mode: "readwrite" });
+  ROOT.state = p === "granted" ? "granted" : "prompt";
+  try { await kvSet("root", handle); } catch (e) { /* mémorisation impossible : sans gravité */ }
+}
+async function pickRoot() {
+  try {
+    const hd = await window.showDirectoryPicker({ id: "juststream-stream", mode: "readwrite" });
+    await setRoot(hd, true);
+    toast(ROOT.state === "granted" ? "Dossier « " + hd.name + " » connecté." : "Accès en écriture refusé.", ROOT.state === "granted" ? "ok" : "err");
+  } catch (e) { if (e.name !== "AbortError") toast("Dossier inaccessible : " + e.message, "err"); }
+  renderAll();
+}
+async function reconnectRoot() {
+  try { await setRoot(ROOT.handle, true); } catch (e) { toast(e.message, "err"); }
+  renderAll();
+}
+
+/* ------------------------------------------------------ outils de fichiers */
+async function subDir(dir, parts, create) { for (const p of parts) dir = await dir.getDirectoryHandle(p, { create: !!create }); return dir; }
+async function tryDir(dir, parts) { if (!dir) return null; try { return await subDir(dir, parts, false); } catch (e) { return null; } }
+async function tryFile(dir, name) { if (!dir) return null; try { return await (await dir.getFileHandle(name)).getFile(); } catch (e) { return null; } }
+async function listDir(dir) {
+  const out = [];
+  if (!dir) return out;
+  for await (const [name, handle] of dir.entries()) out.push({ name, kind: handle.kind, handle });
+  return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));    // ordre de scandir()
+}
+const isTempName = (n) => n.startsWith(".jsg_") || n.endsWith(".crswap");
+
+/* ------------------------------------------------- archive .zip (sans compression) */
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bytes) { let c = 0xFFFFFFFF; for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+async function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  const d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.path);
+    const data = typeof f.data === "string" ? enc.encode(f.data) : new Uint8Array(await f.data.arrayBuffer());
+    const crc = crc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(10, time, true); lh.setUint16(12, date, true); lh.setUint32(14, crc, true);
+    lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true);
+    parts.push(lh.buffer, name, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(12, time, true); ch.setUint16(14, date, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true);
+    ch.setUint32(42, offset, true);
+    central.push(ch.buffer, name);
+    offset += 30 + name.length + data.length;
+  }
+  const csize = central.reduce((a, b) => a + b.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, csize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+}
+function download(blob, name) {
+  const a = h("a", { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
 
 /* =========================================================================
    MODÈLE : chaque phase est l'objet JSON lui-même (ordre des clés et champs
@@ -498,9 +595,9 @@ function renderTop() {
   } else { v.className = "badge"; v.textContent = "—"; }
   $("t-export").disabled = !P;
   const dot = $("t-dot");
-  dot.className = "dot " + (!INFO.online ? "err" : INFO.root_ok ? (INFO.root_writable ? "ok" : "warn") : "err");
-  dot.parentElement.title = !INFO.online ? "API injoignable : " + (INFO.error || "") : !INFO.root_ok ? "Dossier des streams introuvable : " + INFO.stream_root
-    : (INFO.root_writable ? "Raspberry Pi connecté : " : "Lecture seule (droits) : ") + INFO.stream_root;
+  dot.className = "dot " + (ROOT.state === "granted" ? "ok" : ROOT.state === "prompt" ? "warn" : "");
+  dot.parentElement.title = ROOT.state === "granted" ? "Dossier Stream connecté : " + ROOT.handle.name
+    : ROOT.state === "prompt" ? "Dossier mémorisé : accès à autoriser (Accueil → Reconnecter)" : "Aucun dossier Stream connecté (export .zip possible)";
 }
 function go(p) { if (!P && p !== "home") p = "home"; page = p; renderAll(); $("main").scrollTop = 0; }
 function renderAll() {
@@ -540,16 +637,33 @@ function selectOf(values, current, onchange, emptyLabel) {
 /* =========================================================================
    PAGE : ACCUEIL
    ========================================================================= */
+async function listStreams() {
+  const out = [];
+  for (const e of await listDir(ROOT.handle)) {
+    if (e.kind !== "directory" || e.name.startsWith(".")) continue;
+    let phases = 0;
+    for (const p of await listDir(await tryDir(e.handle, ["phases"]))) {
+      if (p.kind === "directory" && !p.name.startsWith(".") && (await listDir(p.handle)).some((f) => f.kind === "file" && PHASE_RE.test(f.name))) phases++;
+    }
+    out.push({ name: e.name, phases, editable: SAFE_NAME.test(e.name) && !e.name.startsWith("_") });
+  }
+  return out.sort((a, b) => natCmp(a.name, b.name));
+}
+
 function pageHome() {
   const list = h("div", { class: "list" }, h("p", { class: "muted" }, "Chargement…"));
   const refresh = async () => {
+    if (ROOT.state !== "granted") { list.replaceChildren(h("p", { class: "muted" }, "Connectez le dossier Stream pour voir les streams existants.")); return; }
     try {
-      const d = await api("streams");
-      list.replaceChildren(...(d.streams.length ? d.streams.map((s) => h("div", { class: "item" },
-        h("span", { class: "t" }, h("b", {}, s.name), "  ", h("span", { class: "muted" }, s.phases + " phase(s)")),
-        s.editable ? h("button", { class: "small", onclick: () => loadStream(s.name) }, "Ouvrir") : h("span", { class: "muted" }, "nom non pris en charge")))
-        : [h("p", { class: "muted" }, "Aucun stream dans " + INFO.stream_root + ".")]));
-    } catch (e) { list.replaceChildren(h("p", { style: "color:var(--err)" }, e.message)); }
+      const streams = await listStreams();
+      const looksLikeStream = (await listDir(ROOT.handle)).some((e) => e.kind === "directory" && e.name === "phases");
+      list.replaceChildren(
+        looksLikeStream ? h("p", { style: "color:var(--warn)" }, "Ce dossier ressemble à un stream (il contient « phases ») : choisissez plutôt le dossier parent « Stream ».") : null,
+        ...(streams.length ? streams.map((s) => h("div", { class: "item" },
+          h("span", { class: "t" }, h("b", {}, s.name), "  ", h("span", { class: "muted" }, s.phases + " phase(s)")),
+          s.editable ? h("button", { class: "small", onclick: () => loadStream(s.name) }, "Ouvrir") : h("span", { class: "muted" }, "nom non pris en charge")))
+          : [h("p", { class: "muted" }, "Aucun stream dans ce dossier.")]));
+    } catch (e) { list.replaceChildren(h("p", { style: "color:var(--err)" }, "Lecture impossible : " + e.message)); }
   };
   refresh();
 
@@ -559,18 +673,39 @@ function pageHome() {
     if (!n) return toast("Saisissez un nom (lettres, chiffres, _ et -).", "err");
     if (!(await leaveOk())) return;
     openProject(newProject(n));
-    toast("Stream « " + n + " » créé. Rien n'est écrit sur le Raspberry Pi avant l'export.", "ok");
+    toast("Stream « " + n + " » créé. Rien n'est écrit avant l'export.", "ok");
   };
   nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter") create(); });
 
   const draft = readDraft();
   const fileIn = h("input", { type: "file", accept: ".json,application/json", style: "display:none", onchange: (e) => importPhaseFile(e.target.files[0], "new") });
 
+  const folderCard = h("div", { class: "card" }, h("h2", {}, "Dossier des streams"),
+    !FS_OK ? h("p", { style: "color:var(--warn)" }, "Ce navigateur ne peut pas écrire dans un dossier : utilisez Google Chrome ou Microsoft Edge pour exporter directement. Vous pouvez quand même tout préparer et exporter un .zip.")
+    : ROOT.state === "granted" ? h("p", {}, "Connecté à ", h("b", { class: "mono" }, ROOT.handle.name))
+    : ROOT.state === "prompt" ? h("p", { class: "muted" }, "Dossier « " + ROOT.handle.name + " » mémorisé : cliquez sur « Reconnecter » pour autoriser l'accès.")
+    : h("p", { class: "muted" }, "Choisissez le dossier partagé par le Raspberry Pi. Dans la fenêtre de choix, tapez ",
+      h("span", { class: "mono" }, "\\\\" + CFG.host + "\\" + CFG.share_name), " dans la barre d'adresse (ou choisissez le lecteur ", h("span", { class: "mono" }, "Z:\\Stream"), ")."),
+    FS_OK ? h("div", { class: "row" },
+      ROOT.state === "prompt" ? h("button", { class: "primary", onclick: reconnectRoot }, "Reconnecter") : null,
+      h("button", { class: ROOT.state === "none" ? "primary" : "", onclick: pickRoot }, ROOT.state === "none" ? "Choisir le dossier Stream…" : "Changer de dossier…")) : null);
+
+  const cfgIn = (key, label, check) => field(label, h("input", { value: CFG[key], onchange: (e) => {
+    const v = e.target.value.trim();
+    const err = check && check(v);
+    if (err) { toast(err, "err"); e.target.value = CFG[key]; return; }
+    CFG[key] = v; saveCfg(); if (P) changed(true); else renderAll();
+  } }));
+  const settings = h("div", { class: "card" }, h("h2", {}, "Paramètres"),
+    h("div", { class: "grid2" },
+      cfgIn("host", "Adresse du Raspberry Pi (chemins UNC des médias)", (v) => /^[A-Za-z0-9.-]+$/.test(v) ? "" : "Adresse invalide."),
+      cfgIn("share_name", "Nom du partage Samba", (v) => /^[A-Za-z0-9 ._$-]+$/.test(v) ? "" : "Nom de partage invalide."),
+      cfgIn("prompteur_dirname", "Dossier des textes du prompteur", (v) => SAFE_NAME.test(v) ? "" : "Lettres, chiffres, « _ » et « - » uniquement.")),
+    h("p", { class: "muted", style: "margin-top:8px" }, "Chemin des médias : ", h("span", { class: "mono" }, unc("stream1", "fichier.pdf")), ". L'API PHP contient l'adresse en dur : changer l'adresse ici ne modifie pas l'API."));
+
   return h("div", {},
     h("h1", {}, "JustStream Generator"),
-    h("p", { class: "muted" }, "Préparez les fichiers JSON de la régie (phases, médias, vues SuperSource, scènes, prompteur), puis exportez-les directement dans le dossier des streams du Raspberry Pi."),
-    INFO.online ? (INFO.root_ok ? null : h("div", { class: "card", style: "border-color:var(--err)" }, "Dossier des streams introuvable : " + INFO.stream_root + ". Vérifiez stream_root en tête de generateur_api.php."))
-      : h("div", { class: "card", style: "border-color:var(--err)" }, "Impossible de joindre " + API + " : " + (INFO.error || "") ),
+    h("p", { class: "muted" }, "Préparez les fichiers JSON de la régie (phases, médias, vues SuperSource, scènes, prompteur), puis exportez-les dans le dossier Stream du Raspberry Pi. Tout fonctionne dans le navigateur : rien à installer."),
     P ? h("div", { class: "card" }, h("h2", {}, "Stream ouvert : " + P.name),
       h("p", { class: "muted" }, P.phases.length + " phase(s) · " + (dirty ? "modifications non exportées" : "aucune modification en attente")),
       h("div", { class: "row" },
@@ -583,21 +718,72 @@ function pageHome() {
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => { P = draft.P; cur = draft.cur || 0; dirty = !!draft.dirty; resetHistory(); refreshPaths(); go("phases"); } }, "Reprendre"),
         h("button", { class: "danger", onclick: () => { localStorage.removeItem(DRAFT_KEY); renderAll(); } }, "Supprimer le brouillon"))) : null,
     h("div", { class: "grid2" },
-      h("div", { class: "card" }, h("div", { class: "row", style: "justify-content:space-between" }, h("h2", {}, "Streams sur le Raspberry Pi"), h("button", { class: "small", onclick: refresh }, "Actualiser")),
-        h("p", { class: "muted mono" }, "\\\\" + INFO.host + "\\" + INFO.share_name), list),
+      h("div", {}, folderCard,
+        h("div", { class: "card" }, h("div", { class: "row", style: "justify-content:space-between" }, h("h2", {}, "Streams existants"), h("button", { class: "small", onclick: refresh }, "Actualiser")), list)),
       h("div", {},
         h("div", { class: "card" }, h("h2", {}, "Nouveau stream"),
           h("p", { class: "muted" }, "La phase p01 est créée à partir de votre phase_1.json de référence (template, vues, thèmes)."),
           h("div", { class: "row" }, nameIn, h("button", { class: "primary", onclick: create }, "Créer"))),
         h("div", { class: "card" }, h("h2", {}, "Importer un JSON de phase"),
           h("p", { class: "muted" }, "Un fichier phase_*.json isolé, depuis votre PC."),
-          fileIn, h("button", { onclick: () => fileIn.click() }, "Choisir un fichier…")))));
+          fileIn, h("button", { onclick: () => fileIn.click() }, "Choisir un fichier…")))),
+    settings);
+}
+
+/** Lecture d'un stream, en reproduisant la détection de getPhases(). */
+async function readStream(name) {
+  const dir = await subDir(ROOT.handle, [name]);
+  const notes = [], found = [];
+  const pdir = await tryDir(dir, ["phases"]);
+  const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  for (const e of await listDir(pdir)) {
+    if (e.kind !== "directory" || e.name.startsWith(".")) continue;
+    const files = (await listDir(e.handle)).filter((f) => f.kind === "file").map((f) => f.name);
+    let json = files.find((f) => PHASE_RE.test(f)) || null;
+    if (!json && files.includes("phase.json")) {
+      json = "phase.json";
+      notes.push(["warning", e.name, "seul phase.json est présent : getPhases() ne détecte pas cette phase. Elle sera réexportée en phase_N.json."]);
+    }
+    if (!json) continue;
+    if (files.some((f) => PHASE_RE.test(f) && f !== json)) notes.push(["warning", e.name, "plusieurs fichiers de phase ; " + json + " est utilisé (comme getPhases)."]);
+    const file = await tryFile(e.handle, json);
+    let text;
+    try { text = strict.decode(await file.arrayBuffer()); }
+    catch (err) { notes.push(["warning", e.name, "phase ignorée : " + json + " n'est pas encodé en UTF-8."]); continue; }
+    found.push({ dir: e.name, file: json, text });
+  }
+  found.sort((a, b) => natCmp(a.dir, b.dir));
+  found.forEach((f, i) => { if (f.dir !== pid(i)) notes.push(["info", f.dir, "sera renumérotée « " + pid(i) + " »."]); });
+
+  const medias = [];
+  for (const m of await listDir(await tryDir(dir, ["medias"]))) {
+    if (m.kind === "file" && !isTempName(m.name)) medias.push({ file: m.name, size: (await m.handle.getFile()).size });
+  }
+  const prompteurs = {};
+  for (const t of await listDir(await tryDir(dir, [CFG.prompteur_dirname]))) {
+    if (t.kind !== "file" || extOf(t.name) !== "txt") continue;
+    const f = await t.handle.getFile();
+    if (f.size <= 1048576) prompteurs[t.name] = decodeText(await f.arrayBuffer());
+  }
+  // Textes référencés mais rangés ailleurs (dossier de la phase, racine du stream).
+  for (const f of found) {
+    let d = null;
+    try { d = JSON.parse(f.text.replace(/^\uFEFF/, "")); } catch (e) { continue; }
+    for (const s of isObj(d) && Array.isArray(d.scenes) ? d.scenes : []) {
+      const n = isObj(s) ? s.prompteur : "";
+      if (!isStr(n) || !n || n in prompteurs || /[\\/]/.test(n)) continue;
+      const file = (await tryFile(await tryDir(pdir, [f.dir]), n)) || (await tryFile(dir, n));
+      if (file && file.size <= 1048576) prompteurs[n] = decodeText(await file.arrayBuffer());
+    }
+  }
+  return { phases: found, medias, prompteurs, notes };
 }
 
 async function loadStream(name) {
   if (!(await leaveOk())) return;
   try {
-    const d = await api("load", { stream: name });
+    if (ROOT.state !== "granted") throw new Error("Dossier Stream non connecté.");
+    const d = await readStream(name);
     const notes = d.notes.slice();
     const phases = [];
     for (const f of d.phases) {
@@ -609,7 +795,7 @@ async function loadStream(name) {
         phases.push(o);
       } catch (e) { notes.push(["warning", f.dir, "phase ignorée : JSON invalide (" + e.message + ")."]); }
     }
-    const p = { name, phases, prompteurs: d.prompteurs || {}, medias: {}, fixedPaths: [], origin: "server", notes };
+    const p = { name, phases, prompteurs: d.prompteurs || {}, medias: {}, fixedPaths: [], origin: "folder", notes };
     for (const m of d.medias) p.medias[m.file] = { from_stream: name, size: m.size };
     // Chemins qui ne suivent pas la convention : conservés tels quels.
     for (const ph of phases) for (const m of mediaOf(ph)) if (isObj(m) && isStr(m.path) && m.path !== unc(name, baseName(m.path))) p.fixedPaths.push(m.path);
@@ -722,26 +908,17 @@ function pageSpeaker() {
 /* =========================================================================
    PAGE : MÉDIAS
    ========================================================================= */
-const uploads = {};   // fichier -> progression (0..1)
+const uploads = {};   // fichiers en cours d'enregistrement
 
 function randomId() { const a = new Uint8Array(16); crypto.getRandomValues(a); return [...a].map((b) => b.toString(16).padStart(2, "0")).join(""); }
 
-async function uploadFile(file, fname, onProgress) {
-  const id = randomId();
-  let offset = 0;
-  do {
-    const chunk = file.slice(offset, offset + CHUNK);
-    let tries = 0, d;
-    for (;;) {
-      try {
-        d = await api("upload", { id, offset, size: file.size, name: fname }, { method: "POST", body: chunk, headers: { "Content-Type": "application/octet-stream" } });
-        if (d.ok === false && d.received !== undefined) { offset = d.received; break; }
-        offset = d.received; break;
-      } catch (e) { if (++tries >= 4) throw e; await new Promise((r) => setTimeout(r, 500 * tries)); }
-    }
-    onProgress(file.size ? offset / file.size : 1);
-  } while (offset < file.size);
-  return id;
+/** Fichier d'un média : importé (stocké dans le navigateur) ou présent dans un stream du dossier connecté. */
+async function mediaBlob(fname) {
+  const s = P && P.medias[fname];
+  if (!s) return null;
+  if (s.blob) return (await blobGet(s.blob)) || null;
+  if (s.from_stream && ROOT.state === "granted") return tryFile(await tryDir(ROOT.handle, [s.from_stream, "medias"]), fname);
+  return null;
 }
 
 async function addMediaFiles(files) {
@@ -754,36 +931,41 @@ async function addMediaFiles(files) {
     const ex = P.medias[fname];
     if (ex && ex.size !== file.size) { const b = fname.slice(0, fname.lastIndexOf(".")); fname = uniqueName(b, Object.keys(P.medias).map((n) => n.slice(0, n.lastIndexOf(".")))) + "." + ext; }
     uploads[fname] = 0;
-    if (page === "medias") renderAll();
     try {
-      const id = await uploadFile(file, fname, (p) => { uploads[fname] = p; const bar = document.querySelector('[data-up="' + CSS.escape(fname) + '"]'); if (bar) bar.style.width = (p * 100) + "%"; });
-      P.medias[fname] = { upload: id, size: file.size };
+      const id = randomId();
+      await blobSet(id, file);
+      P.medias[fname] = { blob: id, size: file.size };
       const logical = uniqueName(fname.slice(0, fname.lastIndexOf(".")), mediaOf(ph).map((m) => m.name));
       ph.media.push({ name: logical, path: unc(P.name, fname), legend: "", page: 1, focus_top: [0, 0, 0, 0] });
       sel.media = ph.media.length - 1;
-      toast("« " + fname + " » envoyé (" + fmtSize(file.size) + ").", "ok");
-    } catch (e) { toast("Envoi de « " + file.name + " » impossible : " + e.message, "err"); }
+      toast("« " + fname + " » ajouté (" + fmtSize(file.size) + ").", "ok");
+    } catch (e) { toast("Import de « " + file.name + " » impossible : " + e.message, "err"); }
     delete uploads[fname];
     changed(true);
   }
 }
 
-function mediaUrl(fname) {
-  const src = P.medias[fname];
-  if (!src) return null;
-  if (src.upload) return API + "?" + new URLSearchParams({ action: "media", upload: src.upload });
-  if (src.from_stream) return API + "?" + new URLSearchParams({ action: "media", stream: src.from_stream, file: fname });
-  return null;
-}
-
+let previewUrl = null;
 function mediaPreview(m) {
-  const f = baseName(m.path), e = extOf(f), url = mediaUrl(f);
-  if (!url) return h("div", { class: "preview" }, h("span", { class: "muted" }, "Fichier non disponible : utilisez « Remplacer le fichier… »."));
-  if (IMAGE_EXT.includes(e)) return h("div", { class: "preview" }, h("img", { src: url, alt: "" }));
-  if (["mp4", "webm"].includes(e)) return h("div", { class: "preview" }, h("video", { src: url, controls: true, preload: "metadata" }));
-  if (e === "pdf") return h("div", { class: "preview" }, h("iframe", { src: url + "#page=" + (isInt(m.page) ? m.page : 1), title: "Aperçu PDF" }));
-  if (e === "txt") { const pre = h("pre", { class: "mono", style: "padding:12px;margin:0;max-height:360px;overflow:auto;width:100%;white-space:pre-wrap" }, "…"); fetch(url).then((r) => r.arrayBuffer()).then((b) => { pre.textContent = decodeText(b).slice(0, 20000); }); return h("div", { class: "preview" }, pre); }
-  return h("div", { class: "preview" }, h("a", { href: url, target: "_blank", rel: "noopener", style: "color:var(--accent)" }, "Ouvrir « " + f + " »"));
+  const f = baseName(m.path), e = extOf(f);
+  const box = h("div", { class: "preview" }, h("span", { class: "muted" }, "Chargement…"));
+  mediaBlob(f).then(async (blob) => {
+    if (!blob) {
+      const s = P.medias[f];
+      box.replaceChildren(h("span", { class: "muted" }, s && s.from_stream
+        ? "Fichier présent dans le stream « " + s.from_stream + " » : connectez le dossier Stream (Accueil) pour l'aperçu."
+        : "Fichier non disponible : utilisez « Remplacer le fichier… »."));
+      return;
+    }
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    const url = previewUrl = URL.createObjectURL(MIME[e] && blob.type !== MIME[e] ? new Blob([blob], { type: MIME[e] }) : blob);
+    if (IMAGE_EXT.includes(e)) box.replaceChildren(h("img", { src: url, alt: "" }));
+    else if (["mp4", "webm", "mov"].includes(e)) box.replaceChildren(h("video", { src: url, controls: true, preload: "metadata" }));
+    else if (e === "pdf") box.replaceChildren(h("iframe", { src: url + "#page=" + (isInt(m.page) ? m.page : 1), title: "Aperçu PDF" }));
+    else if (e === "txt") box.replaceChildren(h("pre", { class: "mono", style: "padding:12px;margin:0;max-height:360px;overflow:auto;width:100%;white-space:pre-wrap" }, decodeText(await blob.arrayBuffer()).slice(0, 20000)));
+    else box.replaceChildren(h("a", { href: url, download: f, style: "color:var(--accent)" }, "Télécharger « " + f + " »"));
+  }).catch((err) => box.replaceChildren(h("span", { class: "muted" }, "Aperçu impossible : " + err.message)));
+  return box;
 }
 
 function pageMedias() {
@@ -795,7 +977,7 @@ function pageMedias() {
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addMediaFiles([...e.dataTransfer.files]); });
 
-  const pending = Object.keys(uploads).map((f) => h("div", { style: "margin-top:8px" }, h("div", { class: "muted" }, "Envoi de " + f + "…"), h("div", { class: "progress" }, h("div", { "data-up": f, style: "width:" + (uploads[f] * 100) + "%" }))));
+  const pending = Object.keys(uploads).map((f) => h("div", { class: "muted", style: "margin-top:8px" }, "Import de " + f + "…"));
   const list = h("div", { class: "list" }, media.map((m, i) => {
     const f = baseName(m.path), ok = !!P.medias[f];
     return h("div", { class: "item" + (i === sel.media ? " on" : ""), onclick: () => { sel.media = i; renderAll(); } },
@@ -810,9 +992,8 @@ function pageMedias() {
       const file = e.target.files[0]; if (!file) return;
       if (!MEDIA_EXT.includes(extOf(file.name))) return toast("Format refusé par l'API.", "err");
       const fname = extOf(file.name) === extOf(f) ? f : sanitizeFile(file.name);
-      uploads[fname] = 0; renderAll();
-      try { const id = await uploadFile(file, fname, (p) => { const bar = document.querySelector('[data-up="' + CSS.escape(fname) + '"]'); if (bar) bar.style.width = (p * 100) + "%"; });
-        P.medias[fname] = { upload: id, size: file.size };
+      try { const id = randomId(); await blobSet(id, file);
+        P.medias[fname] = { blob: id, size: file.size };
         if (fname !== f) m.path = unc(P.name, fname);
         toast("Fichier remplacé.", "ok");
       } catch (err) { toast(err.message, "err"); }
@@ -855,7 +1036,7 @@ function pageMedias() {
   }
   return h("div", {},
     h("h1", {}, "Médias — " + pid(cur)),
-    h("p", { class: "muted" }, "Les fichiers sont envoyés au Raspberry Pi dans une zone d'attente ; ils sont copiés dans " + "<stream>/medias/ seulement à l'export."),
+    h("p", { class: "muted" }, "Les fichiers importés restent dans ce navigateur ; ils sont copiés dans <stream>/medias/ seulement à l'export."),
     h("div", { class: "split" }, h("div", {}, h("div", { class: "card" }, drop, pending), list), detail));
 }
 
@@ -1114,7 +1295,7 @@ function pagePrompteur() {
   }
   return h("div", {},
     h("h1", {}, "Prompteur"),
-    h("p", { class: "muted" }, "Textes exportés dans <stream>/" + INFO.prompteur_dirname + "/ (UTF-8). Ils sont partagés par toutes les phases du stream."),
+    h("p", { class: "muted" }, "Textes exportés dans <stream>/" + CFG.prompteur_dirname + "/ (UTF-8). Ils sont partagés par toutes les phases du stream."),
     h("div", { class: "split" },
       h("div", {}, h("div", { class: "card" }, h("div", { class: "row" },
         h("button", { class: "primary", onclick: async () => {
@@ -1174,33 +1355,191 @@ function pageJson() {
 const exportOpts = { legacy_phase_json: false, disable_orphan_phases: true };
 let lastReport = null;
 
-function exportPayload(dry) {
-  refreshPaths();
-  const medias = {};
-  for (const f of referencedFiles()) {
-    const s = P.medias[f];
-    medias[f] = !s ? null : s.upload ? s.upload : s.from_stream && s.from_stream !== P.name ? { from_stream: s.from_stream } : null;
+async function sameBytes(a, b) {
+  const size = b instanceof Uint8Array ? b.byteLength : b.size;
+  if (a.size !== size) return false;
+  const CH = 8 << 20;
+  for (let off = 0; off < size; off += CH) {
+    const x = new Uint8Array(await a.slice(off, off + CH).arrayBuffer());
+    const y = b instanceof Uint8Array ? b.subarray(off, off + CH) : new Uint8Array(await b.slice(off, off + CH).arrayBuffer());
+    if (x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
   }
-  return { stream: P.name, dry_run: dry, options: exportOpts, phases: P.phases.map(dumps), prompteurs: P.prompteurs, medias };
+  return true;
 }
-async function runExport(dry) {
-  const issues = validateProject(), c = countIssues(issues);
-  if (c.error) { toast("Export annulé : le projet contient " + c.error + " erreur(s). Voir la page JSON et validation.", "err"); return go("json"); }
-  if (Object.keys(uploads).length) return toast("Attendez la fin des envois de médias.", "err");
-  if (!dry && !(await confirmBox("Exporter « " + P.name + " » ?", "Les fichiers seront écrits dans \\\\" + INFO.host + "\\" + INFO.share_name + "\\" + P.name + ". Les fichiers remplacés sont d'abord sauvegardés dans _backups. state.json, state_media.json, state_view.json et command.txt ne sont jamais modifiés.", "Exporter"))) return;
+
+/**
+ * Écriture d'un stream dans le dossier connecté. Garanties :
+ *  - fichiers d'état (state.json, state_media.json, state_view.json, command.txt) jamais touchés ;
+ *  - sauvegarde dans <stream>/_backups/<date_heure>/ avant tout remplacement ou retrait ;
+ *  - écriture atomique du navigateur (fichier .crswap puis remplacement) ;
+ *  - dry = simulation : rien n'est écrit.
+ */
+class StreamWriter {
+  constructor(root, stream, dry) {
+    Object.assign(this, { root, stream, dry, written: [], unchanged: [], backed_up: [], removed: [], warnings: [] });
+    const d = new Date(), p = (n) => String(n).padStart(2, "0");
+    this.stamp = d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "_" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+  guard(name) { if (isProtected(name)) throw new Error("Opération refusée : " + name + " est un fichier d'état utilisé par la régie."); }
+  dir(parts, create) { return create && !this.dry ? subDir(this.root, [this.stream, ...parts], true) : tryDir(this.root, [this.stream, ...parts]); }
+  async read(parts) { return tryFile(await this.dir(parts.slice(0, -1)), parts[parts.length - 1]); }
+  async put(parts, data) {
+    this.guard(parts[parts.length - 1]);
+    const d = await this.dir(parts.slice(0, -1), true);
+    const w = await (await d.getFileHandle(parts[parts.length - 1], { create: true })).createWritable();
+    try { await w.write(data); await w.close(); }
+    catch (e) { try { await w.abort(); } catch (x) { /* déjà fermé */ } throw e; }
+  }
+  async backup(parts, file) {
+    this.backed_up.push(parts.join("/"));
+    if (!this.dry) await this.put([BACKUP_DIR, this.stamp, ...parts], file);
+  }
+  async writeText(parts, text) {
+    this.guard(parts[parts.length - 1]);
+    const bytes = new TextEncoder().encode(text);
+    const old = await this.read(parts);
+    if (old) {
+      if (await sameBytes(old, bytes)) { this.unchanged.push(parts.join("/")); return; }
+      await this.backup(parts, old);
+    }
+    this.written.push(parts.join("/"));
+    if (!this.dry) await this.put(parts, bytes);
+  }
+  async copy(parts, blob) {
+    this.guard(parts[parts.length - 1]);
+    const old = await this.read(parts);
+    if (old) {
+      if (await sameBytes(old, blob)) { this.unchanged.push(parts.join("/")); return; }
+      await this.backup(parts, old);
+    }
+    this.written.push(parts.join("/"));
+    if (!this.dry) await this.put(parts, blob);
+  }
+  async remove(parts) {
+    this.guard(parts[parts.length - 1]);
+    const old = await this.read(parts);
+    if (!old) return;
+    await this.backup(parts, old);
+    this.removed.push(parts.join("/"));
+    if (!this.dry) await (await this.dir(parts.slice(0, -1))).removeEntry(parts[parts.length - 1]);
+  }
+  async prune(keep) {
+    if (this.dry || !(keep > 0)) return;
+    const d = await this.dir([BACKUP_DIR]);
+    const dirs = (await listDir(d)).filter((e) => e.kind === "directory").map((e) => e.name).sort();
+    for (const n of dirs.slice(0, Math.max(0, dirs.length - keep))) await d.removeEntry(n, { recursive: true });
+  }
+}
+async function phaseFiles(dir) {
+  return (await listDir(dir)).filter((f) => f.kind === "file" && (PHASE_RE.test(f.name) || f.name.toLowerCase() === "phase.json")).map((f) => f.name);
+}
+
+async function exportToFolder(dry) {
+  if (ROOT.state !== "granted") throw new Error("Aucun dossier Stream connecté (Accueil → Choisir le dossier Stream).");
+  if (!SAFE_NAME.test(P.name) || P.name.startsWith("_") || isProtected(P.name)) throw new Error("Nom de stream invalide.");
+  refreshPaths();
+  const w = new StreamWriter(ROOT.handle, P.name, dry);
+  const wanted = new Set();
+  for (let i = 0; i < P.phases.length; i++) {
+    const id = pid(i), fname = pfile(i), text = dumps(P.phases[i]);
+    wanted.add(id);
+    await w.writeText(["phases", id, fname], text);
+    const keep = [fname.toLowerCase()];
+    if (exportOpts.legacy_phase_json) { await w.writeText(["phases", id, "phase.json"], text); keep.push("phase.json"); }
+    // Autres phase_*.json : getPhases() prendrait le premier par ordre alphabétique.
+    for (const other of await phaseFiles(await w.dir(["phases", id]))) if (!keep.includes(other.toLowerCase())) await w.remove(["phases", id, other]);
+  }
+  const orphans = (await listDir(await w.dir(["phases"]))).filter((e) => e.kind === "directory" && !wanted.has(e.name)).sort((a, b) => natCmp(a.name, b.name));
+  for (const e of orphans) {
+    const files = await phaseFiles(e.handle);
+    if (!files.length) continue;
+    if (exportOpts.disable_orphan_phases) {
+      for (const f of files) await w.remove(["phases", e.name, f]);
+      w.warnings.push("Phase « " + e.name + " » absente du projet : son JSON a été sauvegardé puis retiré (le dossier et state_view.json sont conservés).");
+    } else w.warnings.push("Phase « " + e.name + " » absente du projet mais toujours présente : elle restera visible par l'API.");
+  }
+  const refs = [...referencedFiles()].sort();
+  for (const f of refs) {
+    const s = P.medias[f];
+    if (!s || (s.from_stream === P.name && !s.blob)) {
+      if (await w.read(["medias", f])) w.unchanged.push("medias/" + f);
+      else w.warnings.push("Média « " + f + " » : fichier absent, non copié (importez-le dans la page Médias).");
+      continue;
+    }
+    const blob = await mediaBlob(f);
+    if (!blob) { w.warnings.push("Média « " + f + " » : fichier source introuvable, non copié."); continue; }
+    await w.copy(["medias", f], blob);
+  }
+  const extra = (await listDir(await w.dir(["medias"]))).filter((e) => e.kind === "file" && !refs.includes(e.name) && !isTempName(e.name)).map((e) => e.name);
+  if (extra.length) w.warnings.push("Fichiers présents dans medias/ mais non référencés (ils restent accessibles via media_get_next) : " + extra.join(", "));
+  for (const n of Object.keys(P.prompteurs).sort()) await w.writeText([CFG.prompteur_dirname, n], P.prompteurs[n]);
+  await w.prune(+CFG.backup_keep || 30);
+  return { dry_run: dry, stream: P.name, written: w.written, unchanged: w.unchanged, backed_up: w.backed_up, removed: w.removed,
+    warnings: w.warnings, backup_dir: w.backed_up.length ? BACKUP_DIR + "/" + w.stamp : "", compat: dry ? null : await compatCheck(P.name) };
+}
+
+/** Relit le stream comme l'API PHP (getPhases, vues, boxes, médias) après l'export. */
+async function compatCheck(stream) {
+  const sd = await tryDir(ROOT.handle, [stream]);
+  const entries = (await listDir(await tryDir(sd, ["phases"]))).filter((e) => e.kind === "directory" && !e.name.startsWith(".")).sort((a, b) => natCmp(a.name, b.name));
+  const mdir = await tryDir(sd, ["medias"]);
+  const phases = [];
+  for (const e of entries) {
+    const file = (await listDir(e.handle)).find((f) => f.kind === "file" && PHASE_RE.test(f.name));
+    if (!file) continue;
+    let d = null;
+    try { const t = await (await file.handle.getFile()).text(); d = t.charCodeAt(0) === 0xFEFF ? null : JSON.parse(t); } catch (x) { d = null; }
+    const views = isObj(d) && isObj(d.views) ? Object.keys(d.views) : [];
+    const missing = [];
+    for (const m of isObj(d) && Array.isArray(d.media) ? d.media : []) {
+      const f = isObj(m) ? baseName(m.path) : "";
+      if (f && !(await tryFile(mdir, f))) missing.push(f);
+    }
+    phases.push({ id: e.name, file: file.name, json_ok: isObj(d), views: views.length,
+      boxes_ok: views.every((v) => isObj(d.views[v]) && Array.isArray(d.views[v].boxes) && d.views[v].boxes.length === 4),
+      scenes: isObj(d) && Array.isArray(d.scenes) ? d.scenes.length : 0, missing_medias: missing });
+  }
+  return { phases };
+}
+
+async function exportZip() {
+  const c = countIssues(validateProject());
+  if (c.error) { toast("Export annulé : le projet contient " + c.error + " erreur(s).", "err"); return go("json"); }
+  refreshPaths();
+  const files = [], missing = [];
+  P.phases.forEach((ph, i) => {
+    files.push({ path: P.name + "/phases/" + pid(i) + "/" + pfile(i), data: dumps(ph) });
+    if (exportOpts.legacy_phase_json) files.push({ path: P.name + "/phases/" + pid(i) + "/phase.json", data: dumps(ph) });
+  });
+  for (const f of [...referencedFiles()].sort()) {
+    const b = await mediaBlob(f);
+    if (b) files.push({ path: P.name + "/medias/" + f, data: b }); else missing.push(f);
+  }
+  for (const n of Object.keys(P.prompteurs).sort()) files.push({ path: P.name + "/" + CFG.prompteur_dirname + "/" + n, data: P.prompteurs[n] });
   try {
-    const d = await api("export", {}, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(exportPayload(dry)) });
+    download(await makeZip(files), P.name + ".zip");
+    toast("Archive « " + P.name + ".zip » créée (" + files.length + " fichier(s))." + (missing.length ? " Médias non inclus (non disponibles dans ce navigateur) : " + missing.join(", ") + "." : ""), missing.length ? "" : "ok");
+  } catch (e) { toast("Création du zip impossible : " + e.message, "err"); }
+}
+
+async function runExport(dry) {
+  const c = countIssues(validateProject());
+  if (c.error) { toast("Export annulé : le projet contient " + c.error + " erreur(s). Voir la page JSON et validation.", "err"); return go("json"); }
+  if (Object.keys(uploads).length) return toast("Attendez la fin de l'import des médias.", "err");
+  if (!dry && !(await confirmBox("Exporter « " + P.name + " » ?", "Les fichiers seront écrits dans " + ROOT.handle.name + "\\" + P.name + ". Les fichiers remplacés sont d'abord sauvegardés dans _backups. state.json, state_media.json, state_view.json et command.txt ne sont jamais modifiés.", "Exporter"))) return;
+  try {
+    const d = await exportToFolder(dry);
     lastReport = d;
     if (!dry) {
       dirty = false;
-      // Les médias exportés sont désormais dans le stream.
-      for (const f of referencedFiles()) if (P.medias[f]) P.medias[f] = { from_stream: P.name, size: P.medias[f].size };
-      P.origin = "server"; P.notes = [];
+      for (const f of referencedFiles()) if (P.medias[f] && d.written.concat(d.unchanged).includes("medias/" + f)) P.medias[f] = { from_stream: P.name, size: P.medias[f].size };
+      P.origin = "folder"; P.notes = [];
       saveDraft();
       toast("Export terminé : " + d.written.length + " fichier(s) écrit(s).", "ok");
     }
     renderAll();
-  } catch (e) { toast(e.message, "err"); }
+  } catch (e) { toast("Export impossible : " + e.message, "err"); }
 }
 function reportView(r) {
   const sect = (title, arr, cls) => arr.length ? h("div", { style: "margin-top:10px" }, h("b", { class: cls || "" }, title + " (" + arr.length + ")"), h("ul", { class: "mono", style: "margin:4px 0" }, arr.map((x) => h("li", {}, x)))) : null;
@@ -1215,28 +1554,32 @@ function reportView(r) {
         r.compat.phases.map((p) => h("tr", {}, h("td", {}, p.id), h("td", { class: "mono" }, p.file), h("td", {}, p.json_ok ? "✔" : "✘"), h("td", {}, p.views), h("td", {}, p.boxes_ok ? "✔" : "✘"), h("td", {}, p.scenes), h("td", {}, p.missing_medias.join(", ") || "—"))))) : null);
 }
 function pageExport() {
-  const issues = validateProject(), c = countIssues(issues);
+  const c = countIssues(validateProject());
+  const canFolder = ROOT.state === "granted";
   return h("div", {},
-    h("h1", {}, "Exporter vers le Raspberry Pi"),
+    h("h1", {}, "Exporter"),
     h("div", { class: "card" },
-      h("p", {}, "Destination : ", h("b", { class: "mono" }, "\\\\" + INFO.host + "\\" + INFO.share_name + "\\" + P.name), h("span", { class: "muted" }, "  (" + (INFO.stream_root || "") + "/" + P.name + ")")),
-      !INFO.online ? h("p", { style: "color:var(--err)" }, "API injoignable : " + (INFO.error || "")) :
-        !INFO.root_ok ? h("p", { style: "color:var(--err)" }, "Dossier des streams introuvable sur le Raspberry Pi.") :
-        !INFO.root_writable ? h("p", { style: "color:var(--warn)" }, "Le serveur web n'a pas le droit d'écrire dans " + INFO.stream_root + " (voir le README : chown / groupe).") : null,
+      h("h2", {}, "Dans le dossier Stream (recommandé)"),
+      canFolder ? h("p", {}, "Destination : ", h("b", { class: "mono" }, ROOT.handle.name + "\\" + P.name))
+        : h("p", { style: "color:var(--warn)" }, FS_OK ? "Aucun dossier Stream connecté. " : "Ce navigateur ne peut pas écrire dans un dossier : utilisez Chrome ou Edge, ou l'export .zip ci-dessous. ",
+          FS_OK ? h("button", { class: "small", onclick: () => go("home") }, "Connecter le dossier") : null),
       h("div", { style: "display:flex;flex-direction:column;gap:8px;margin:12px 0" },
         bindCheck(exportOpts, "disable_orphan_phases", "Retirer le JSON des phases supprimées du projet (sauvegardé avant, dossier et state_view.json conservés)"),
         bindCheck(exportOpts, "legacy_phase_json", "Écrire aussi phase.json (lu par l'action API « phase »)")),
       c.error ? h("p", { style: "color:var(--err)" }, c.error + " erreur(s) de validation : l'export est bloqué. ", h("button", { class: "small", onclick: () => go("json") }, "Voir")) : null,
       h("div", { class: "row" },
-        h("button", { onclick: () => runExport(true), disabled: !!c.error }, "Analyser (simulation)"),
-        h("button", { class: "primary", onclick: () => runExport(false), disabled: !!c.error }, "Exporter"))),
+        h("button", { onclick: () => runExport(true), disabled: !!c.error || !canFolder }, "Analyser (simulation)"),
+        h("button", { class: "primary", onclick: () => runExport(false), disabled: !!c.error || !canFolder }, "Exporter"))),
     lastReport && lastReport.stream === P.name ? reportView(lastReport) : null,
-    h("div", { class: "card" }, h("h2", {}, "Garanties"),
+    h("div", { class: "card" }, h("h2", {}, "En archive .zip"),
+      h("p", { class: "muted" }, "Télécharge " + P.name + ".zip (phases, médias disponibles, textes du prompteur), à décompresser dans \\\\" + CFG.host + "\\" + CFG.share_name + ". Attention : la décompression remplace les fichiers sans sauvegarde et ne retire pas les phases supprimées."),
+      h("button", { onclick: exportZip, disabled: !!c.error }, "Télécharger " + P.name + ".zip")),
+    h("div", { class: "card" }, h("h2", {}, "Garanties de l'export dans le dossier"),
       h("ul", { class: "muted", style: "margin:0;padding-left:18px" },
         h("li", {}, "state.json, state_media.json, state_view.json et command.txt ne sont jamais écrits, déplacés ni supprimés."),
         h("li", {}, "Tout fichier remplacé ou retiré est d'abord copié dans <stream>/_backups/<date_heure>/ (30 dernières conservées)."),
         h("li", {}, "Écriture atomique ; un fichier identique n'est pas réécrit."),
-        h("li", {}, "Aucune action de navigation de l'API n'est appelée ; votre api.php n'est pas modifié."))));
+        h("li", {}, "Aucune action de l'API n'est appelée ; votre api.php n'est pas modifié."))));
 }
 
 /* =========================================================================
@@ -1256,12 +1599,23 @@ document.addEventListener("keydown", (e) => {
   else if (k === "e") { e.preventDefault(); if (P) go("export"); }
   else if (/^[1-9]$/.test(k)) { e.preventDefault(); go(PAGES[+k - 1][0]); }
 });
-window.addEventListener("beforeunload", (e) => { if (P && dirty) { saveDraft(); } });
-window.Generateur = { get project() { return P; }, get cur() { return cur; }, validate: validateProject, dumps, go, loadStream };
+window.addEventListener("beforeunload", () => { if (P && dirty) saveDraft(); });
+window.Generateur = {
+  get project() { return P; }, get cur() { return cur; }, validate: validateProject, dumps, go, loadStream,
+  /** Pour les tests : utiliser un dossier déjà ouvert (ex. stockage privé du navigateur). */
+  async useFolder(handle) { await setRoot(handle, false); renderAll(); },
+};
 
 resetHistory();
 renderAll();
-loadInfo().then(() => { if (page === "home") renderAll(); });
+(async () => {
+  try { const hd = await kvGet("root"); if (hd) await setRoot(hd, false); } catch (e) { /* aucun dossier mémorisé */ }
+  try {
+    const d = readDraft();
+    await blobCleanup(new Set(Object.values(d && d.P ? d.P.medias : {}).map((s) => s.blob).filter(Boolean)));
+  } catch (e) { /* stockage indisponible */ }
+  renderAll();
+})();
 </script>
 </body>
 </html>

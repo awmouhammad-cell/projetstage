@@ -4,7 +4,7 @@ Outils pour la régie JustStream (Companion, Stream Deck, ATEM, OBS, Raspberry P
 
 | Dossier | Contenu |
 |---|---|
-| `generateur/` | **Générateur de JSON en version site web** (2 fichiers), à installer sur le Raspberry Pi |
+| `generateur/` | **Générateur de JSON en version site web** (un seul fichier `index.html`, rien à installer) |
 | `JustStreamGenerator/` | Le même générateur en logiciel Windows (PySide6, `.exe`) |
 | `overlays/` | Module overlay OBS (4 fichiers) : intervenant, sujet, média, direct, horloge, logo |
 | `prompteur/` | Module prompteur OBS (3 fichiers) : bandeau défilant + `prompteur_api.php` |
@@ -13,10 +13,13 @@ Outils pour la régie JustStream (Companion, Stream Deck, ATEM, OBS, Raspberry P
 
 ## Générateur en site web (recommandé)
 
-Ouvrez `http://10.1.1.94/generateur/` depuis n'importe quel PC : rien à installer.
-Le site lit et exporte directement dans `/home/juststream/Stream`, avec les mêmes garanties que le
-logiciel Windows (analyse avant export, sauvegardes, fichiers d'état jamais modifiés).
-Installation et droits d'écriture : `generateur_extras/README.md`.
+Ouvrez **https://awmouhammad-cell.github.io/projetstage/generateur/** dans Chrome ou Edge, ou
+double-cliquez sur `generateur/index.html` copié sur le PC. Il n'y a rien à installer, ni sur le PC
+ni sur le Raspberry Pi.
+
+Accueil → **Choisir le dossier Stream…** → `\\10.1.1.94\Stream`. Le site exporte directement
+dans ce dossier, avec les mêmes garanties que l'exe (analyse avant export, sauvegardes, fichiers
+d'état jamais modifiés). Détails : `generateur_extras/README.md`.
 
 ## Télécharger l'exécutable Windows
 
@@ -31,7 +34,7 @@ Compilation manuelle sur Windows : `JustStreamGenerator\build.bat`.
 
 ## Installer un module sur le Raspberry Pi
 
-1. Zippez le dossier (`generateur`, `overlays` ou `prompteur`) et copiez le zip dans `\\10.1.1.94\Stream\`.
+1. Zippez le dossier (`overlays` ou `prompteur`) et copiez le zip dans `\\10.1.1.94\Stream\`.
 2. Sur le Pi :
 
 ```bash
@@ -49,7 +52,7 @@ Détails : `generateur_extras/README.md`, `overlays_extras/README.md`, `prompteu
 
 ```bash
 cd JustStreamGenerator && python -m pytest -q tests
-cd generateur_extras && python -m pytest -q tests
+cd generateur_extras && node tests/test_generateur_browser.js
 cd overlays_extras && python -m pytest -q tests
 cd prompteur_extras && python -m pytest -q tests
 ```

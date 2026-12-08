@@ -15,7 +15,7 @@ Outils pour la régie JustStream (Companion, Stream Deck, ATEM, OBS, Raspberry P
 L'exécutable est compilé automatiquement par GitHub Actions :
 
 - Onglet **Actions** → « Compiler JustStream Generator (.exe) » → dernier run → artefact **JustStreamGenerator-Windows**.
-- Ou onglet **Releases** quand un tag `v…` est poussé (ex. `v1.0.0`).
+- Pour une release téléchargeable sans compte : **Actions** → « Compiler JustStream Generator (.exe) » → **Run workflow**, saisir une version (ex. `v1.0.0`) → le zip apparaît dans **Releases**.
 
 Décompressez le zip puis lancez `JustStreamGenerator\JustStreamGenerator.exe`.
 

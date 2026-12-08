@@ -6,6 +6,11 @@ on:
     paths: ["JustStreamGenerator/**", ".github/workflows/build-exe.yml", ".gitattributes"]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version à publier en release (ex. v1.0.0). Vide = compiler seulement."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -46,8 +51,14 @@ jobs:
           name: JustStreamGenerator-Windows
           path: JustStreamGenerator-Windows.zip
 
-      - name: Publier la release (tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publier la release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.version || github.ref_name }}
+          name: JustStream Generator ${{ inputs.version || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            Téléchargez JustStreamGenerator-Windows.zip, décompressez-le,
+            puis lancez JustStreamGenerator\JustStreamGenerator.exe (gardez tout le dossier).
           files: JustStreamGenerator-Windows.zip

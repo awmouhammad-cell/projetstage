@@ -43,6 +43,18 @@ def pump(app, n=10):
         app.processEvents()
 
 
+def wait_json_panel(app, window, timeout=5.0):
+    """Attend l'actualisation différée (250 ms) du panneau JSON."""
+    import time
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        pump(app)
+        if not window.json_panel._timer.isActive():
+            pump(app)
+            return
+        time.sleep(0.02)
+
+
 def test_all_pages_without_project(app, window):
     for key in window.pages:
         window.go(key)
@@ -57,6 +69,7 @@ def test_all_pages_with_reference(app, window):
     for key in window.pages:
         window.go(key)
         pump(app)
+    wait_json_panel(app, window)
     assert window.json_panel.current_text() == REFERENCE.read_text(encoding="utf-8")
     assert "valide" in window.json_panel.summary.text()
 

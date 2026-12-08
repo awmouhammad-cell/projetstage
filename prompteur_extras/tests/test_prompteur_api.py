@@ -27,6 +27,9 @@ MODULE = HERE.parent.parent / "prompteur"
 FIX = HERE / "fixtures"
 REFERENCE = FIX / "phase_1_reference.json"
 
+# JUSTSTREAM_PHP="php -n" : exécute les tests sans aucune extension (ni mbstring, ni ctype, ni iconv).
+PHP = os.environ.get("JUSTSTREAM_PHP", "php").split()
+
 if shutil.which("php") is None:
     pytest.skip("PHP non installé", allow_module_level=True)
 
@@ -93,7 +96,7 @@ class Env:
             server["HTTP_" + k.upper().replace("-", "_")] = v
         arg = {"get": get, "post": {}, "server": server, "api": str(self.mod / "prompteur_api.php")}
         env = dict(os.environ, JUSTSTREAM_PROMPTEUR_ROOT=str(self.root))
-        out = subprocess.run(["php", "-r", RUNNER, json.dumps(arg)], env=env,
+        out = subprocess.run([*PHP, "-r", RUNNER, json.dumps(arg)], env=env,
                              capture_output=True, text=True, timeout=30)
         assert out.stderr == "", out.stderr
         res = json.loads(out.stdout)
@@ -140,7 +143,8 @@ def test_text_of_inferred_scene(env):
     c = d["content"]
     assert d["ok"] and d["api"] == "juststream-prompteur"
     assert (c["stream"], c["phase"], c["view"]) == ("stream1", "p01", "intv1_only")
-    assert c["scene"] == {"index": 2, "name": "explication des boutons sans media", "source": "inferred"}
+    assert c["scene"] == {"index": 2, "id": "scene_02", "name": "explication des boutons sans media",
+                          "source": "inferred"}
     assert c["file"] == "test.txt" and c["dir"] == "stream1/prompteur"
     assert c["text"] == ("Bonjour à toutes et à tous.   •   "
                          "Aujourd'hui, nous découvrons les boutons du Stream Deck.")
@@ -243,11 +247,10 @@ def test_ambiguous_scene(env):
         {"name": "autre", "view": "intv1_only", "media": "", "theme": "red", "prompteur": "autre.txt"}))
     d = env.state()
     assert d["content"]["scene"] is None and d["shown"] is False
-    assert any("prompteur_scene" in w for w in d["warnings"])
-    # même prompteur dans toutes les scènes candidates : pas d'ambiguïté réelle
-    set_phase(env, lambda d: d["scenes"].append(
-        {"name": "autre", "view": "intv1_only", "media": "", "theme": "red", "prompteur": "test.txt"}))
-    assert env.state()["shown"] is True
+    assert any("indéterminée" in w for w in d["warnings"])
+    # V2 : le choix explicite d'une scène lève l'ambiguïté
+    st, _ = env.post("prompteur_scene", scene="autre")
+    assert st == 200 and env.state()["content"]["file"] == "autre.txt"
 
 
 @pytest.mark.allow_stream_changes
@@ -301,22 +304,26 @@ def test_manual_scene_and_phase_change(env):
     wjson(env.s1 / "phases" / "p01" / "state_view.json", {"current_view": "intv1_media"})
     assert env.state()["shown"] is False                       # scène 1 : pas de prompteur
     st, d = env.post("prompteur_scene", scene="2")
-    assert st == 200 and d["state"]["scene_mode"] == "manual" and d["state"]["scene"] == 2
+    assert st == 200 and d["state"]["scene_mode"] == "manual" and d["state"]["scene"] == "scene_02"
     c = env.state()["content"]
     assert c["scene"]["source"] == "manual" and c["file"] == "test.txt"
     st, d = env.post("prompteur_scene", scene="explication des boutons")
-    assert st == 200 and d["state"]["scene"] == 1
+    assert st == 200 and d["state"]["scene"] == "scene_01"
+    assert env.post("prompteur_scene", scene="scene_02")[0] == 200
     assert env.post("prompteur_scene", scene="99")[0] == 400
     assert env.post("prompteur_scene")[0] == 400
     env.post("prompteur_scene", scene="2")
     # changement de phase : le choix manuel ne s'applique plus
     shutil.copytree(env.s1 / "phases" / "p01", env.s1 / "phases" / "p02")
     (env.s1 / "phases" / "p02" / "state_view.json").unlink()
-    wjson(env.s1 / "state.json", {"current_phase": "p02"})
+    # V2 : la phase est changée dans l'état central (comme le ferait api.php?action=phase_get_next)
+    central = json.loads((env.root / "state_current.json").read_text(encoding="utf-8"))
+    central.update(current_phase="p02", current_view=None, current_scene=None, prompteur_override=None)
+    wjson(env.root / "state_current.json", central)
     c = env.state()["content"]
     assert c["phase"] == "p02" and c["scene"]["source"] == "inferred"
     st, d = env.post("prompteur_scene_auto")
-    assert d["state"]["scene_mode"] == "auto" and d["state"]["scene"] is None
+    assert d["state"]["scene_mode"] == "auto" and d["state"]["scene"] == "scene_02"   # scène active
 
 
 # ====================================================================== sécurité
@@ -424,7 +431,7 @@ def test_same_context_as_existing_api(env, tmp_path):
 
     def real(action):
         code = f"$_GET = ['action' => '{action}']; include {json.dumps(str(work / 'api.php'))};"
-        return subprocess.run(["php", "-r", code], capture_output=True, text=True).stdout
+        return subprocess.run([*PHP, "-r", code], capture_output=True, text=True).stdout
 
     c = env.state()["content"]
     assert c["stream"] == real("stream_get_current")
@@ -445,7 +452,7 @@ def free_port():
 def server(env):
     port = free_port()
     e = dict(os.environ, JUSTSTREAM_PROMPTEUR_ROOT=str(env.root), PHP_CLI_SERVER_WORKERS="6")
-    proc = subprocess.Popen(["php", "-S", f"127.0.0.1:{port}", "-t", str(env.mod)], env=e,
+    proc = subprocess.Popen([*PHP, "-S", f"127.0.0.1:{port}", "-t", str(env.mod)], env=e,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}/prompteur_api.php"
     for _ in range(50):

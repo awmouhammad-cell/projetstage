@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REFERENCE
+from conftest import REFERENCE, REFERENCE_V2, strip_v2
 from juststream.core import jsonio, network
 from juststream.core import supersource as SS
 from juststream.core.compat import check_stream
@@ -34,9 +34,18 @@ def test_reference_import_and_reexport_is_lossless():
     original_text = REFERENCE.read_text(encoding="utf-8")
     original = json.loads(original_text)
     phase = Phase.from_dict(jsonio.loads(original_text).data)
-    assert phase.to_dict() == original
-    # octet pour octet (UTF-8 sans BOM, indentation 2, saut de ligne final)
-    assert jsonio.dumps(phase.to_dict()) == original_text
+    # V1 -> V2 : seules les informations V2 sont ajoutées, rien n'est perdu ni modifié
+    out = phase.to_dict()
+    assert strip_v2(out) == original
+    assert out["version"] == "2.0" and list(out)[0] == "version"
+    assert [s["id"] for s in out["scenes"]] == ["scene_01", "scene_02"]
+    assert out["scenes"][0]["overlays"]["media"] is True and out["scenes"][1]["overlays"]["media"] is False
+    assert phase.source_version == "1" and len(phase.migration_notes) == 2
+    # Un fichier V2 est réexporté octet pour octet (UTF-8 sans BOM, indentation 2, saut de ligne final)
+    v2_text = REFERENCE_V2.read_text(encoding="utf-8")
+    assert jsonio.dumps(Phase.from_dict(jsonio.loads(v2_text).data).to_dict()) == v2_text
+    # et la migration est stable : V1 migré puis relu = identique
+    assert jsonio.dumps(Phase.from_dict(json.loads(jsonio.dumps(out))).to_dict()) == jsonio.dumps(out)
     # types conservés
     box3 = phase.views["intv1_media"].boxes[2]
     assert box3.x == 17.28 and isinstance(box3.source, str) and box3.source == "3"
@@ -58,8 +67,9 @@ def test_unknown_fields_are_preserved():
     phase.primary_speaker.name = "Momo"           # modification d'un champ connu
     out = phase.to_dict()
     data["intv1"]["name"] = "Momo"
-    assert out == data
-    assert list(out.keys()) == list(data.keys())  # ordre des clés conservé
+    assert strip_v2(out) == data
+    assert list(out.keys()) == ["version"] + list(data.keys())  # ordre des clés conservé
+    assert out["scenes"][1]["duration"] == 12 and out["intv2"]["name"] == "invité"
 
 
 def test_unc_path_serialization(settings, tmp_path):
@@ -187,7 +197,7 @@ def test_scene_view_references_and_rename():
     assert any("média « nope »" in e for e in errs)
     assert any("thème « green »" in e for e in errs)
     phase.scenes.pop()
-    phase.scenes.append(Scene(name="c", view="intv1_only", theme="red"))
+    phase.scenes.append(Scene(id="scene_02", name="c", view="intv1_only", theme="red"))
     n = phase.rename_view("intv1_only", "solo")
     assert n == 2 and all(s.view == "solo" for s in phase.scenes)
     assert list(phase.views) == ["solo", "intv1_media"]       # ordre conservé
@@ -333,7 +343,7 @@ def test_import_existing_folder(settings, tmp_path):
 def test_import_single_reference_json(settings):
     project = import_phase_json(REFERENCE, settings.host, settings.share_name)
     assert project.name == "stream1"
-    assert project.phases[0].to_dict() == json.loads(REFERENCE.read_text("utf-8"))
+    assert strip_v2(project.phases[0].to_dict()) == json.loads(REFERENCE.read_text("utf-8"))
 
 
 def test_json_errors_are_readable():
@@ -359,3 +369,43 @@ def test_box_reset_transform():
     b = Box(box=1, x=5, y=3, size=0.4, crop_enable=True, crop_left=4)
     b.reset_transform()
     assert (b.x, b.y, b.size, b.crop_enable, b.crop_left) == (0, 0, 1, False, 0)
+
+
+# ---------------------------------------------------------------- format V2
+def test_v2_validation_of_references():
+    phase = new_phase()
+    phase.scenes.append(Scene(id="scene_01", name="x", view="intv1_only", theme="red",
+                              overlays={"intervenant": True, "sujet": "oui", "media": True,
+                                        "direct": True, "horloge": True, "logo": True, "meteo": True}))
+    phase.scenes.append(Scene(id="mauvais id", name="y", view="intv1_only", theme="red", prompteur="absent.txt"))
+    issues = [str(i) for i in validate_phase(phase, prompteurs={})]
+    text = "\n".join(issues)
+    assert "identifiant « scene_01 » en double" in text
+    assert "identifiant « mauvais id » invalide" in text
+    assert "overlays.sujet doit être true ou false" in text
+    assert "overlay inconnu « meteo »" in text
+    assert "bandeau média est activé mais la scène n'a pas de média" in text
+    assert "« absent.txt » absent du projet" in text
+
+
+def test_v2_example_is_valid_and_partial_boxes_are_completed():
+    data = json.loads(REFERENCE_V2.read_text(encoding="utf-8"))
+    phase = Phase.from_dict(data)
+    prompteurs = {s["prompteur"]: "x" for s in data["scenes"] if s["prompteur"]}
+    assert not has_errors(validate_phase(phase, prompteurs=prompteurs))
+    # Exemple illustratif de l'utilisateur : boxes 2 à 4 réduites à {"box", "on_air"}
+    data["views"]["intv1_only"]["boxes"][1] = {"box": 2, "on_air": False}
+    phase = Phase.from_dict(data)
+    out = phase.to_dict()["views"]["intv1_only"]["boxes"][1]
+    assert list(out) == ["box", "on_air", "source", "size", "x", "y", "crop_enable", "crop_top",
+                         "crop_bottom", "crop_left", "crop_right"]
+    assert any("complétée(s) par défaut" in str(i) for i in validate_phase(phase, prompteurs=prompteurs))
+
+
+def test_v1_scene_ids_match_the_api_rule():
+    """Mêmes identifiants que juststream_state.php (scene_01... en évitant les collisions)."""
+    data = json.loads(REFERENCE.read_text(encoding="utf-8"))
+    data["scenes"].append(dict(data["scenes"][0], name="z", id="scene_01"))
+    data["scenes"].append(dict(data["scenes"][0], name="w", id="ok-id"))
+    phase = Phase.from_dict(data)
+    assert [s.id for s in phase.scenes] == ["scene_01_2", "scene_02", "scene_01", "ok-id"]

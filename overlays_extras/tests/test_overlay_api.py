@@ -22,6 +22,9 @@ MODULE = HERE.parent.parent / "overlays"
 FIX = HERE / "fixtures"
 REFERENCE = FIX / "phase_1_reference.json"
 
+# JUSTSTREAM_PHP="php -n" : exécute les tests sans aucune extension (ni mbstring, ni ctype, ni iconv).
+PHP = os.environ.get("JUSTSTREAM_PHP", "php").split()
+
 if shutil.which("php") is None:
     pytest.skip("PHP non installé", allow_module_level=True)
 
@@ -57,7 +60,7 @@ def snapshot(root: Path) -> dict:
 
 def call(root: Path) -> dict:
     env = dict(os.environ, JUSTSTREAM_OVERLAY_ROOT=str(root))
-    out = subprocess.run(["php", str(MODULE / "overlay_api.php")], env=env,
+    out = subprocess.run([*PHP, str(MODULE / "overlay_api.php")], env=env,
                          capture_output=True, text=True, timeout=30)
     assert out.stderr == "", out.stderr
     return json.loads(out.stdout)
@@ -92,7 +95,7 @@ def test_no_state_files_uses_fallback_without_writing(request, root):
     assert d["phase"]["id"] == "p01" and d["phase"]["source"] == "fallback"
     assert d["phase"]["file"] == "phase_1.json"
     assert d["view"] == {"name": "intv1_only", "source": "fallback"}
-    assert d["speaker"] == {"name": "momo", "color": "336699", "box": 1}
+    assert d["speaker"] == {"name": "momo", "function": "", "color": "336699", "box": 1}
     # sans state_media.json : aucun média n'est considéré comme affiché
     assert d["media"]["selected"] is False
     assert d["scene"]["name"] == "explication des boutons sans media"
@@ -126,7 +129,7 @@ def test_media_hidden_when_view_has_no_media(request, root):
     guarded(request, root)
     d = call(root)
     assert d["media"]["selected"] is False
-    assert "vue" in d["media"]["reason"]
+    assert "vue" in d["media"]["reason"] and d["overlays"]["media"] is False
 
 
 def test_media_not_in_phase(request, root):
@@ -138,14 +141,19 @@ def test_media_not_in_phase(request, root):
     assert d["media"]["selected"] is False and d["media"]["in_phase"] is False
 
 
-def test_phase_json_has_priority_like_get_phase_file_path(request, root):
+def test_phase_file_rule_is_harmonised(request, root):
+    """V2 : règle unique dans tous les modules — phase_*.json d'abord, phase.json en secours."""
     data = json.loads(REFERENCE.read_text(encoding="utf-8"))
     data["intv1"]["name"] = "Depuis phase.json"
     write(root / "stream1" / "phases" / "p01" / "phase.json", json.dumps(data))
     guarded(request, root)
     d = call(root)
-    assert d["phase"]["file"] == "phase.json"
-    assert d["speaker"]["name"] == "Depuis phase.json"
+    assert d["phase"]["file"] == "phase_1.json"
+    assert d["speaker"]["name"] == "momo"
+    (root / "stream1" / "phases" / "p01" / "phase_1.json").unlink()
+    guarded(request, root)
+    d = call(root)
+    assert d["phase"]["file"] == "phase.json" and d["speaker"]["name"] == "Depuis phase.json"
 
 
 def test_natural_sort_and_current_stream(request, tmp_path):
@@ -178,11 +186,12 @@ def test_bad_current_phase_is_rejected(request, root, value):
 @pytest.mark.parametrize("value", ["../../../../etc/passwd", "..\\..\\x", "/etc/passwd", ".htaccess",
                                    "medias/pdf.pdf", "pdf.pdf\u0000.txt", "x" * 300, 5])
 def test_bad_current_media_is_rejected(request, root, value):
+    """Valeur refusée : même repli que media_get_current (premier fichier de medias/), sans écriture."""
     write(root / "stream1" / "state_media.json", {"current_media": value})
     write(root / "stream1" / "phases" / "p01" / "state_view.json", {"current_view": "intv1_media"})
     guarded(request, root)
     d = call(root)
-    assert d["media"]["selected"] is False
+    assert d["media"]["file"] == "pdf.pdf" and d["media"]["source"] == "fallback"
 
 
 def test_symlink_outside_root_is_refused(request, root, tmp_path):
@@ -202,8 +211,11 @@ def test_invalid_state_json_and_bom(request, root):
     guarded(request, root)
     d = call(root)
     assert d["ok"] is True and d["stream"]["source"] == "fallback"
-    assert d["phase"]["source"] == "fallback"
-    assert any("illisible" in w for w in d["warnings"])
+    assert d["phase"]["source"] == "state"            # V2 : le BOM UTF-8 est accepté
+    write(root / "state_current.json", "{pas du json")
+    guarded(request, root)
+    d = call(root)
+    assert d["ok"] is True and any("illisible" in w for w in d["warnings"])
 
 
 def test_invalid_phase_json(request, root):
@@ -265,7 +277,7 @@ def test_does_not_include_existing_functions():
     src = (MODULE / "overlay_api.php").read_text(encoding="utf-8")
     import re
     assert not re.search(r"(require|include)(_once)?[^;]*functions\.php", src)
-    assert not re.findall(r"(?:require|include)(?:_once)?\s+([^;]+);", src)
+    assert re.findall(r"(?:require|include)(?:_once)?\s+([^;]+);", src) == ["__DIR__ . '/juststream_state.php'"]
     for forbidden in ("file_put_contents", "fopen", "unlink", "rename(",
                       "mkdir", "touch(", "copy(", "exec(", "shell_exec", "system(", "passthru",
                       "proc_open", "popen"):
@@ -285,7 +297,7 @@ class RealApi:
 
     def text(self, **params) -> str:
         code = f"$_GET = json_decode($argv[1], true); include {json.dumps(str(self.dir / 'api.php'))};"
-        return subprocess.run(["php", "-r", code, json.dumps(params)], capture_output=True,
+        return subprocess.run([*PHP, "-r", code, json.dumps(params)], capture_output=True,
                               text=True, timeout=30).stdout
 
 
@@ -320,7 +332,7 @@ def server(tmp_path):
     root = make_stream_root(tmp_path)
     port = free_port()
     env = dict(os.environ, JUSTSTREAM_OVERLAY_ROOT=str(root))
-    proc = subprocess.Popen(["php", "-S", f"127.0.0.1:{port}", "-t", str(MODULE)], env=env,
+    proc = subprocess.Popen([*PHP, "-S", f"127.0.0.1:{port}", "-t", str(MODULE)], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
     for _ in range(50):

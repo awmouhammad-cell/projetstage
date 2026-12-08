@@ -39,8 +39,10 @@ def new_phase() -> Phase:
     ref["media"] = []
     ref["scenes"] = []
     phase = Phase.from_dict(ref)
+    phase.source_version = phase.version            # nouvelle phase : déjà au format V2
+    phase.migration_notes = []
     first_view = next(iter(phase.views), "")
-    phase.scenes.append(Scene(name="scène 1", view=first_view, media="",
+    phase.scenes.append(Scene(id="scene_01", name="scène 1", view=first_view, media="",
                               theme=(phase.themes[0] if phase.themes else ""),
                               prompteur=""))
     return phase
@@ -198,6 +200,16 @@ def import_phase_json(path: str | os.PathLike, host: str = C.DEFAULT_HOST,
         else:
             if isinstance(m.path, str) and _exists_quick(m.path):
                 project.media_sources[fname] = m.path
+    # Textes du prompteur référencés par les scènes (./, ../../prompteur, ../prompteur)
+    for sc in phase.scenes:
+        p = sc.prompteur
+        if not isinstance(p, str) or not p or p in project.prompteurs or "/" in p or "\\" in p:
+            continue
+        for cand in (base / p, base.parent.parent / C.DEFAULT_PROMPTEUR_DIRNAME / p,
+                     base.parent / C.DEFAULT_PROMPTEUR_DIRNAME / p):
+            if cand.is_file():
+                project.prompteurs[p] = _read_text(cand)
+                break
     _flag_auto_paths(project, host, share)
     return project
 

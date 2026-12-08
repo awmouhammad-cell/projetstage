@@ -21,6 +21,9 @@ const assert = require("assert");
 const MODULE = path.resolve(__dirname, "..", "..", "generateur");
 const EXAMPLE = path.resolve(__dirname, "..", "..", "JustStreamGenerator", "examples", "Stream");
 const USER_API = path.resolve(__dirname, "..", "..", "JustStreamGenerator", "tests", "php_fixture");
+const API_V2 = path.resolve(__dirname, "..", "..", "tout");
+// Migration V1 -> V2 de référence : sortie du générateur Windows (Python).
+const CASES = JSON.parse(execFileSync("python3", [path.join(__dirname, "migration_cases.py")], { maxBuffer: 1 << 26 }).toString());
 const SHOTS = process.env.SHOTS_DIR || null;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
@@ -119,13 +122,31 @@ const OPFS = {
     assert.ok((await page.locator(".item", { hasText: "stream1" }).innerText()).includes("2 phase(s)"));
   });
 
-  await test("ouvrir stream1 : JSON identique octet pour octet, aucune erreur", async () => {
+  await test("migration V1 -> V2 identique au générateur Windows (octet pour octet)", async () => {
+    assert.ok(Object.keys(CASES).length >= 6);
+    for (const [name, c] of Object.entries(CASES)) {
+      const got = await page.evaluate((t) => { const n = []; return Generateur.dumps(Generateur.migratePhase(JSON.parse(t), n)); }, c.input);
+      assert.strictEqual(got, c.expected, name);
+      // idempotente : une phase déjà migrée ne change plus
+      const again = await page.evaluate((t) => Generateur.dumps(Generateur.migratePhase(JSON.parse(t), [])), c.expected);
+      assert.strictEqual(again, c.expected, name + " (2e passage)");
+    }
+    const limites = JSON.parse(CASES.cas_limites.expected);
+    assert.deepStrictEqual(limites.scenes.map((x) => x.id), ["scene_01", "scene_02", "scene_03", "scene_04", "scene_05"]);
+  });
+
+  await test("ouvrir stream1 : V1 migrée en V2 comme le générateur Windows, aucune erreur", async () => {
     await page.locator(".item", { hasText: "stream1" }).getByRole("button", { name: "Ouvrir" }).click();
     await page.getByRole("heading", { name: "Phases" }).waitFor();
-    for (const [i, f] of [[0, "stream1/phases/p01/phase_1.json"], [1, "stream1/phases/p02/phase_2.json"]]) {
+    for (const [i, c] of [[0, "exemple_p01_v1"], [1, "exemple_p02_v1"]]) {
       const txt = await page.evaluate((i) => Generateur.dumps(Generateur.project.phases[i]), i);
-      assert.strictEqual(txt, text(initial, f), f);
+      assert.strictEqual(txt, CASES[c].expected, c);
     }
+    const p = await page.evaluate(() => Generateur.project.phases[0]);
+    assert.strictEqual(p.version, "2.0");
+    assert.strictEqual(p.intv1.function, "");
+    assert.ok(p.scenes.every((x) => /^scene_\d\d$/.test(x.id) && Object.keys(x.overlays).length === 6));
+    assert.ok((await page.evaluate(() => Generateur.project.notes.map((n) => n[2]).join("\n"))).includes("migration automatique en V2.0"));
     assert.deepStrictEqual(await page.evaluate(() => Generateur.validate().filter((x) => x.sev === "error")), []);
     assert.deepStrictEqual(Object.keys(await page.evaluate(() => Generateur.project.prompteurs)).sort(), ["ouverture.txt", "test.txt"]);
     await shot("02_phases");
@@ -135,7 +156,8 @@ const OPFS = {
     await page.keyboard.press("Control+e");
     await page.getByRole("button", { name: "Analyser (simulation)" }).click();
     await page.getByText("Analyse (rien n'a été écrit)").waitFor();
-    assert.ok(/0 fichier\(s\) seraient écrit\(s\)/.test(await page.locator("main").innerText()));
+    // les deux phases V1 seraient réécrites en V2 ; rien n'est touché pendant l'analyse
+    assert.ok(/2 fichier\(s\) seraient écrit\(s\)/.test(await page.locator("main").innerText()), await page.locator("main").innerText());
     assert.deepStrictEqual(await dump(), initial);
   });
 
@@ -143,6 +165,7 @@ const OPFS = {
     await page.keyboard.press("Control+3");
     await page.locator("label.field", { hasText: "Nom (name)" }).locator("input").fill("Camille");
     await page.locator("label.field", { hasText: "Couleur" }).locator("input.mono").fill("AA3355");
+    await page.locator("[data-field=function]").fill("Présentatrice");
 
     await page.keyboard.press("Control+5");
     await page.locator(".ss-wrap").waitFor();
@@ -169,6 +192,33 @@ const OPFS = {
     await page.locator("select").last().selectOption({ label: "explication des boutons" });
     assert.strictEqual(await page.evaluate(() => Generateur.project.phases[0].scenes[0].prompteur), "annonce.txt");
     await shot("04_prompteur");
+  });
+
+  await test("scènes V2 : identifiant, cases d'overlays, ajout et duplication", async () => {
+    await page.keyboard.press("Control+6");
+    await page.locator("[data-field=scene-id]").first().waitFor();
+    const ids = () => page.evaluate(() => Generateur.project.phases[0].scenes.map((x) => x.id));
+    const before = await ids();
+    const row = page.locator("tr").filter({ has: page.locator("[data-field=scene-id]") }).first();
+    await row.locator("[data-overlay=horloge]").uncheck();
+    assert.strictEqual(await page.evaluate(() => Generateur.project.phases[0].scenes[0].overlays.horloge), false);
+    await row.locator("[data-field=scene-id]").fill("intro");
+    await row.locator("[data-field=scene-id]").press("Tab");
+    assert.strictEqual((await ids())[0], "intro");
+    await row.getByRole("button", { name: "Dupliquer" }).click();
+    assert.strictEqual((await ids())[1], "intro_copie");
+    await page.getByRole("button", { name: "Ajouter une scène" }).click();
+    const after = await ids();
+    assert.strictEqual(after.length, before.length + 2);
+    assert.strictEqual(new Set(after).size, after.length, "identifiants uniques");
+    // un identifiant en double est une erreur bloquante
+    await page.evaluate(() => { const s = Generateur.project.phases[0].scenes; s[1].id = s[0].id; });
+    assert.ok((await page.evaluate(() => Generateur.validate())).some((x) => x.sev === "error" && /en double/.test(x.msg || x.message || JSON.stringify(x))));
+    await page.evaluate(() => { const s = Generateur.project.phases[0].scenes; s.splice(1, 1); s.pop(); });
+    await page.keyboard.press("Control+1");
+    await page.keyboard.press("Control+6");
+    assert.deepStrictEqual(await ids(), ["intro", ...before.slice(1)]);
+    await shot("04b_scenes");
   });
 
   await test("import d'un média (nom accentué) puis aperçu", async () => {
@@ -213,15 +263,20 @@ const OPFS = {
     const p1 = JSON.parse(text(exported, "stream1/phases/p01/phase_1.json"));
     assert.strictEqual(p1.intv1.name, "Camille");
     assert.strictEqual(p1.intv1.bgccolor, "AA3355");
+    assert.strictEqual(p1.intv1.function, "Présentatrice");
+    assert.strictEqual(p1.version, "2.0");
+    assert.strictEqual(p1.scenes[0].id, "intro");
+    assert.strictEqual(p1.scenes[0].overlays.horloge, false);
     assert.strictEqual(p1.views.intv1_only.boxes[1].x, -12);
     assert.strictEqual(p1.scenes[0].prompteur, "annonce.txt");
     assert.strictEqual(text(exported, "stream1/prompteur/annonce.txt"), "Bienvenue\nDeuxième ligne é");
     assert.strictEqual(exported["stream1/medias/Logo_ete.png"], initial["stream1/medias/titre.png"]);
-    assert.strictEqual(exported["stream1/phases/p02/phase_2.json"], initial["stream1/phases/p02/phase_2.json"], "p02 inchangée");
-    const backups = Object.keys(exported).filter((k) => k.startsWith("stream1/_backups/"));
-    assert.strictEqual(backups.length, 1, backups.join(", "));
-    assert.ok(backups[0].endsWith("/phases/p01/phase_1.json"));
+    assert.strictEqual(text(exported, "stream1/phases/p02/phase_2.json"), CASES.exemple_p02_v1.expected, "p02 migrée en V2 comme sous Windows");
+    const backups = Object.keys(exported).filter((k) => k.startsWith("stream1/_backups/")).sort();
+    assert.strictEqual(backups.length, 2, backups.join(", "));
+    assert.ok(backups[0].endsWith("/phases/p01/phase_1.json") && backups[1].endsWith("/phases/p02/phase_2.json"));
     assert.strictEqual(exported[backups[0]], initial["stream1/phases/p01/phase_1.json"]);
+    assert.strictEqual(exported[backups[1]], initial["stream1/phases/p02/phase_2.json"], "V1 d'origine sauvegardée");
     checkState(exported);
     assert.deepStrictEqual([...new Set(Object.keys(exported).map((k) => k.split("/")[0]))].sort(), ["state.json", "stream1"]);
     assert.ok(!Object.keys(exported).some((k) => /\.crswap$|\.jsg_/.test(k)), "aucun fichier temporaire");
@@ -239,6 +294,24 @@ const OPFS = {
     const s1 = out.streams.find((s) => s.name === "stream1");
     assert.deepStrictEqual(s1.phases.map((p) => p.id), ["p01", "p02"]);
     assert.ok(s1.phases.every((p) => p.valid), JSON.stringify(s1.phases));
+  });
+
+  await test("l'export V2 est validé et servi par l'API V2 (tout/)", async () => {
+    try { execFileSync("php", ["-v"], { stdio: "ignore" }); } catch (e) { console.log("       (PHP absent : test ignoré)"); return; }
+    const root = path.join(tmp, "Stream");
+    const work = path.join(tmp, "apiv2");
+    fs.mkdirSync(work);
+    for (const f of ["api.php", "functions.php", "juststream_state.php"]) fs.copyFileSync(path.join(API_V2, f), path.join(work, f));
+    fs.writeFileSync(path.join(work, "config.php"), fs.readFileSync(path.join(API_V2, "config.php"), "utf8").replaceAll("'/home/juststream/Stream'", "'" + root + "'"));
+    const call = (q) => execFileSync("php", ["-r", `$_GET=${q};include '${work}/api.php';`]).toString();
+    const v = JSON.parse(call("['action'=>'phase_validate','stream'=>'stream1','phase'=>'p01']"));
+    assert.strictEqual(v.valid, true, JSON.stringify(v));
+    // état repris des anciens fichiers (vue intv1_only + média courant) : scène déduite
+    assert.match(call("['action'=>'scene_get_current']"), /^(intro|scene_\d\d)$/);
+    call("['action'=>'scene_set','scene'=>'intro']");
+    assert.strictEqual(call("['action'=>'scene_get_current']"), "intro");
+    assert.strictEqual(call("['action'=>'state_get_current','format'=>'text','field'=>'speaker_function']"), "Présentatrice");
+    assert.strictEqual(call("['action'=>'state_get_current','format'=>'text','field'=>'overlay_horloge']"), "false");
   });
 
   await test("phase supprimée : JSON sauvegardé puis retiré, state_view.json conservé", async () => {

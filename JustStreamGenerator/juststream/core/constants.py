@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 APP_NAME = "JustStream Generator"
-APP_VERSION = "1.0.0"
+APP_VERSION = "2.0.0"
 ORG_NAME = "JustStream"
 
 # --- Format JSON -----------------------------------------------------------
@@ -20,6 +20,15 @@ JSON_INDENT = 2
 JSON_ENCODING = "utf-8"
 
 DEFAULT_TEMPLATE = "run_1people_1media"
+
+# --- Format V2 ------------------------------------------------------------
+# Un fichier sans "version" est un fichier V1 : il est migré automatiquement
+# (identifiants de scène, overlays) à l'import ; l'export écrit toujours la V2.
+FORMAT_VERSION = "2.0"
+# Les six overlays regroupés dans une seule source navigateur OBS.
+OVERLAY_KEYS = ("intervenant", "sujet", "media", "direct", "horloge", "logo")
+# Identifiant de scène : utilisé dans les appels Companion (scene_set&scene=...).
+SCENE_ID_REGEX = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 # --- Arborescence (function.txt) -----------------------------------------
 PHASES_DIRNAME = "phases"          # getPhases(): $streamPath . '/phases'
@@ -48,7 +57,9 @@ SAFE_NAME_REGEX = re.compile(r"^[A-Za-z0-9_-]+$")
 
 # --- Fichiers d'état : JAMAIS modifiés par un export ---------------------
 PROTECTED_STATE_FILES = frozenset(
-    {"state.json", "state_media.json", "state_view.json", "command.txt"}
+    {"state.json", "state_media.json", "state_view.json", "command.txt",
+     # V2 : état central et fichiers associés (écrits uniquement par les API)
+     "state_current.json", ".state_current.lock", "prompteur_state.json"}
 )
 
 # --- Médias (api.txt : $allowedExtensions) -------------------------------

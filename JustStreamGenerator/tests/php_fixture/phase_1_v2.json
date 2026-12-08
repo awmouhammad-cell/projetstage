@@ -1,0 +1,209 @@
+{
+  "version": "2.0",
+  "template": "run_1people_1media",
+  "name": "Présentation de JustStream",
+  "intv1": {
+    "name": "Momo",
+    "function": "Présentateur",
+    "bgccolor": "336699",
+    "box": 1
+  },
+  "media": [
+    {
+      "name": "bouton",
+      "path": "\\\\10.1.1.94\\Stream\\stream1\\medias\\pdf.pdf",
+      "legend": "Fonctionnement du Stream Deck",
+      "page": 3,
+      "focus_top": [
+        100,
+        20,
+        400,
+        250
+      ]
+    },
+    {
+      "name": "titre",
+      "path": "\\\\10.1.1.94\\Stream\\stream1\\medias\\titre.png",
+      "legend": "Titre de l'émission",
+      "page": 1,
+      "focus_top": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "id": "scene_01",
+      "name": "Introduction",
+      "view": "intv1_only",
+      "media": "",
+      "theme": "blue",
+      "prompteur": "introduction.txt",
+      "overlays": {
+        "intervenant": true,
+        "sujet": true,
+        "media": false,
+        "direct": true,
+        "horloge": true,
+        "logo": true
+      }
+    },
+    {
+      "id": "scene_02",
+      "name": "Présentation du Stream Deck",
+      "view": "intv1_media",
+      "media": "bouton",
+      "theme": "blue",
+      "prompteur": "streamdeck.txt",
+      "overlays": {
+        "intervenant": true,
+        "sujet": true,
+        "media": true,
+        "direct": true,
+        "horloge": true,
+        "logo": true
+      }
+    },
+    {
+      "id": "scene_03",
+      "name": "Conclusion",
+      "view": "intv1_only",
+      "media": "",
+      "theme": "red",
+      "prompteur": "conclusion.txt",
+      "overlays": {
+        "intervenant": true,
+        "sujet": true,
+        "media": false,
+        "direct": true,
+        "horloge": false,
+        "logo": true
+      }
+    }
+  ],
+  "views": {
+    "intv1_only": {
+      "transition_rate_ms": 600,
+      "transition_easing": "Linear",
+      "boxes": [
+        {
+          "box": 1,
+          "on_air": true,
+          "source": "3",
+          "size": 1,
+          "x": 16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 2,
+          "on_air": false,
+          "source": "3",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 3,
+          "on_air": false,
+          "source": "3",
+          "size": 1,
+          "x": 0,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 4,
+          "on_air": false,
+          "source": "7",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        }
+      ]
+    },
+    "intv1_media": {
+      "transition_rate_ms": 600,
+      "transition_easing": "Linear",
+      "boxes": [
+        {
+          "box": 1,
+          "on_air": true,
+          "source": "3",
+          "size": 1,
+          "x": 16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 2,
+          "on_air": false,
+          "source": "3",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 3,
+          "on_air": true,
+          "source": "3",
+          "size": 1,
+          "x": 17.28,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 4,
+          "on_air": false,
+          "source": "7",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        }
+      ]
+    }
+  },
+  "themes": [
+    "red",
+    "blue"
+  ]
+}

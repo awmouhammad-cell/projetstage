@@ -309,7 +309,8 @@ async function waitFor(page, fn, arg, timeout = 5000) {
       return [document.querySelector(".clock").getAttribute("data-time"), two(d.getHours()) + ":" + two(d.getMinutes())];
     });
     assert.strictEqual(shown, now);
-    assert.strictEqual(page.apiRequests.length, 0);
+    // V2 : l'horloge lit seulement la visibilité (overlays.horloge) dans l'API en lecture seule
+    assert.ok(page.apiRequests.length <= 1, JSON.stringify(page.apiRequests));
     await page.close();
   });
 

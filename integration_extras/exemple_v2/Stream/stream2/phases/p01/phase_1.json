@@ -1,0 +1,181 @@
+{
+  "version": "2.0",
+  "template": "run_1people_1media",
+  "name": "Second stream",
+  "intv1": {
+    "name": "Alex",
+    "function": "Invitée",
+    "bgccolor": "993333",
+    "box": 1
+  },
+  "media": [
+    {
+      "name": "logo",
+      "path": "\\\\10.1.1.94\\Stream\\stream2\\medias\\logo.png",
+      "legend": "Logo partenaire",
+      "page": 1,
+      "focus_top": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "id": "ouverture",
+      "name": "Ouverture",
+      "view": "intv1_media",
+      "media": "logo",
+      "theme": "red",
+      "prompteur": "ouverture.txt",
+      "overlays": {
+        "intervenant": true,
+        "sujet": true,
+        "media": true,
+        "direct": true,
+        "horloge": true,
+        "logo": true
+      }
+    },
+    {
+      "id": "interview",
+      "name": "Interview",
+      "view": "intv1_only",
+      "media": "",
+      "theme": "red",
+      "prompteur": "",
+      "overlays": {
+        "intervenant": true,
+        "sujet": false,
+        "media": false,
+        "direct": true,
+        "horloge": true,
+        "logo": false
+      }
+    }
+  ],
+  "views": {
+    "intv1_only": {
+      "transition_rate_ms": 600,
+      "transition_easing": "Linear",
+      "boxes": [
+        {
+          "box": 1,
+          "on_air": true,
+          "source": "3",
+          "size": 1,
+          "x": 16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 2,
+          "on_air": false,
+          "source": "3",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 3,
+          "on_air": false,
+          "source": "3",
+          "size": 1,
+          "x": 0,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 4,
+          "on_air": false,
+          "source": "7",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        }
+      ]
+    },
+    "intv1_media": {
+      "transition_rate_ms": 600,
+      "transition_easing": "Linear",
+      "boxes": [
+        {
+          "box": 1,
+          "on_air": true,
+          "source": "3",
+          "size": 1,
+          "x": 16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 2,
+          "on_air": false,
+          "source": "3",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 3,
+          "on_air": true,
+          "source": "3",
+          "size": 1,
+          "x": 17.28,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        },
+        {
+          "box": 4,
+          "on_air": false,
+          "source": "7",
+          "size": 1,
+          "x": -16,
+          "y": 0,
+          "crop_enable": false,
+          "crop_top": 0,
+          "crop_bottom": 0,
+          "crop_left": 0,
+          "crop_right": 0
+        }
+      ]
+    }
+  },
+  "themes": [
+    "red",
+    "blue"
+  ]
+}

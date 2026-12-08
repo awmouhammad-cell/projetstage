@@ -7,7 +7,7 @@ redirigé vers un dossier temporaire. Ignoré si PHP n'est pas installé.
 import json
 from pathlib import Path
 
-from conftest import REFERENCE
+from conftest import strip_v2, REFERENCE
 from juststream.core.exporter import ExportOptions, export_project
 from juststream.core.project_store import add_media_file, import_phase_json, new_phase, new_project
 from test_core import MINI_PDF
@@ -75,10 +75,11 @@ def test_php_reference_roundtrip(php, settings, stream_root, tmp_path):
     project.media_sources["pdf.pdf"] = str(pdf)
     export_project(project, stream_root, _opts(settings, write_legacy_phase_json=True))
     exported = stream_root / "stream1/phases/p01/phase_1.json"
-    assert exported.read_bytes() == REFERENCE.read_bytes()
-    # L'action "phase" ne lit que phase.json (option d'export activée ici)
+    assert strip_v2(json.loads(exported.read_text("utf-8"))) == json.loads(REFERENCE.read_text("utf-8"))
+    # L'API d'origine (action "phase" : phase.json seulement, option d'export activée ici)
+    # lit le JSON V2 sans erreur : les champs V2 sont simplement ignorés par l'ancienne API.
     data = php.call_json(action="phase", stream="stream1", phase="p01")
-    assert data["success"] and data["data"] == json.loads(REFERENCE.read_text("utf-8"))
+    assert data["success"] and data["data"] == json.loads(exported.read_text("utf-8"))
 
 
 def test_php_phase_action_without_legacy_file(php, settings, stream_root):

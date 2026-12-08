@@ -131,7 +131,12 @@ dialog::backdrop { background: #0009; }
    CONSTANTES (identiques au logiciel Windows et à votre API PHP)
    ========================================================================= */
 const DEFAULT_TEMPLATE = "run_1people_1media";
-const PROTECTED = ["state.json", "state_media.json", "state_view.json", "command.txt"];
+const PROTECTED = ["state.json", "state_media.json", "state_view.json", "command.txt",
+  "state_current.json", ".state_current.lock", "prompteur_state.json"];   // V2 : état central (écrit par les API)
+const FORMAT_VERSION = "2.0";
+const OVERLAY_KEYS = ["intervenant", "sujet", "media", "direct", "horloge", "logo"];
+const OVERLAY_LABELS = { intervenant: "Intervenant", sujet: "Sujet", media: "Média", direct: "Direct", horloge: "Horloge", logo: "Logo" };
+const SCENE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MEDIA_EXT = ["mp4", "avi", "mov", "mkv", "wmv", "flv", "webm", "jpg", "jpeg", "png", "gif", "bmp", "webp",
   "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt"];
 const IMAGE_EXT = ["jpg", "jpeg", "png", "gif", "bmp", "webp"], VIDEO_EXT = ["mp4", "webm", "mov", "mkv", "avi", "wmv", "flv"];
@@ -141,7 +146,7 @@ const SS = { W: 32, H: 18, X: [-48, 48], Y: [-27, 27], SIZE: [0.07, 1], CROP_TB:
 const SAFE_NAME = /^[A-Za-z0-9_-]+$/;
 const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/;
 const DRAFT_KEY = "juststream_generateur_draft";
-const REFERENCE = {"template":"run_1people_1media","intv1":{"name":"momo","bgccolor":"336699","box":1},"media":[],"scenes":[],
+const REFERENCE = {"version":"2.0","template":"run_1people_1media","intv1":{"name":"momo","function":"","bgccolor":"336699","box":1},"media":[],"scenes":[],
   "views":{"intv1_only":{"transition_rate_ms":600,"transition_easing":"Linear","boxes":[
     {"box":1,"on_air":true,"source":"3","size":1,"x":16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
     {"box":2,"on_air":false,"source":"3","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
@@ -386,7 +391,62 @@ function newBox(i) { return { box: i + 1, on_air: i === 0, source: "1", size: 1,
 function newView() { return { transition_rate_ms: 600, transition_easing: "Linear", boxes: [0, 1, 2, 3].map(newBox) }; }
 function newPhase() {
   const ph = clone(REFERENCE);
-  ph.scenes = [{ name: "scène 1", view: Object.keys(ph.views)[0], media: "", theme: ph.themes[0], prompteur: "" }];
+  ph.scenes = [{ id: "scene_01", name: "scène 1", view: Object.keys(ph.views)[0], media: "", theme: ph.themes[0], prompteur: "", overlays: defaultOverlays("") }];
+  return ph;
+}
+
+/* ---------------------------------------------------------------- format V2
+   Migration automatique V1 -> V2, identique au générateur Windows et à l'API
+   (juststream_state.php) : version, function, id de scène (scene_01...),
+   overlays, boxes complétées. Rien n'est supprimé ; l'ordre des clés est gardé. */
+function defaultOverlays(media) { const o = {}; for (const k of OVERLAY_KEYS) o[k] = true; o.media = !!media; return o; }
+function uniqueSceneId(want, taken) {
+  const base = String(want || "").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 56) || "scene";
+  let c = base, n = 2;
+  while (taken.has(c)) c = base + "_" + n++;
+  return c;
+}
+function reorder(obj, entries) { for (const k of Object.keys(obj)) delete obj[k]; for (const [k, v] of entries) obj[k] = v; }
+function migratePhase(ph, notes, loc) {
+  if (!isObj(ph)) return ph;
+  const done = [];
+  if (!("version" in ph)) { reorder(ph, [["version", FORMAT_VERSION], ...Object.entries(ph)]); done.push("version"); }
+  else if (ph.version !== FORMAT_VERSION) { ph.version = FORMAT_VERSION; done.push("version"); }
+  for (const k of speakerKeys(ph)) {
+    const sp = ph[k];
+    if (!isObj(sp) || "function" in sp) continue;
+    const e = Object.entries(sp), i = e.findIndex(([x]) => x === "name");
+    e.splice(i + 1, 0, ["function", ""]);
+    reorder(sp, e);
+  }
+  const sc = Array.isArray(ph.scenes) ? ph.scenes : [];
+  const valid = sc.filter((s) => isObj(s) && isStr(s.id) && SCENE_ID.test(s.id)).map((s) => s.id);
+  const taken = new Set();
+  sc.forEach((s, i) => {
+    if (!isObj(s)) return;
+    if (isStr(s.id) && SCENE_ID.test(s.id) && valid.filter((x) => x === s.id).length === 1) { taken.add(s.id); }
+    else {
+      const id = uniqueSceneId("scene_" + String(i + 1).padStart(2, "0"), new Set([...taken, ...valid]));
+      if ("id" in s) s.id = id; else reorder(s, [["id", id], ...Object.entries(s)]);
+      taken.add(id);
+      done.push("scène " + (i + 1) + " : id « " + id + " »");
+    }
+    if (!isObj(s.overlays)) { if (!("overlays" in s)) { s.overlays = defaultOverlays(s.media); done.push("overlays"); } }
+    else if (OVERLAY_KEYS.some((k) => !(k in s.overlays))) s.overlays = Object.assign(defaultOverlays(s.media), s.overlays);
+  });
+  for (const [vn, v] of Object.entries(viewsOf(ph))) {
+    if (!isObj(v) || !Array.isArray(v.boxes)) continue;
+    v.boxes.forEach((b, i) => {
+      if (!isObj(b)) return;
+      const missing = BOX_FIELDS.filter((f) => !(f in b));
+      if (!missing.length) return;
+      const d = newBox(i);
+      d.on_air = false;
+      for (const f of missing) b[f] = d[f];
+      if (notes && missing.length < BOX_FIELDS.length) notes.push(["info", (loc || "phase") + " › vue « " + vn + " » › box " + (i + 1), "propriété(s) absente(s) complétée(s) par défaut : " + missing.join(", ") + " (les 4 boxes doivent être complètes pour Companion et l'ATEM)."]);
+    });
+  }
+  if (done.length && notes) notes.push(["info", (loc || "phase") + " › version", "migration automatique en V" + FORMAT_VERSION + " (" + done.join("; ") + ")."]);
   return ph;
 }
 function newProject(name) {
@@ -460,9 +520,10 @@ function validatePhase(ph, loc) {
   for (const k of speakerKeys(ph)) {
     const sp = isObj(ph[k]) ? ph[k] : {}, l = loc + " › " + k;
     if (!isStr(sp.name) || !sp.name.trim()) add("warning", l, "le nom de l'intervenant est vide.");
+    if ("function" in sp && !isStr(sp.function)) add("error", l, "function doit être une chaîne.");
     if (!isStr(sp.bgccolor) || !/^[0-9A-Fa-f]{6}$/.test(sp.bgccolor)) add("error", l, "bgccolor « " + sp.bgccolor + " » doit contenir 6 caractères hexadécimaux sans « # » (ex. 336699).");
     if (!isInt(sp.box) || sp.box < 1 || sp.box > 4) add("error", l, "box doit être un entier de 1 à 4.");
-    for (const f of Object.keys(sp)) if (!["name", "bgccolor", "box"].includes(f)) add("info", l, "champ inconnu « " + f + " » conservé.");
+    for (const f of Object.keys(sp)) if (!["name", "function", "bgccolor", "box"].includes(f)) add("info", l, "champ inconnu « " + f + " » conservé.");
   }
   const themes = [];
   if (!Array.isArray(ph.themes) || !ph.themes.length) add("error", loc + " › themes", "aucun thème défini.");
@@ -524,25 +585,34 @@ function validatePhase(ph, loc) {
     if (!isStr(m.legend)) add("error", ml, "legend doit être une chaîne.");
     for (const f of Object.keys(m)) if (!["name", "path", "legend", "page", "focus_top"].includes(f)) add("info", ml, "champ inconnu « " + f + " » conservé.");
   });
-  const snames = [];
-  if (Array.isArray(ph.scenes) && !ph.scenes.length) add("warning", loc + " › scenes", "aucune scène définie.");
+  const snames = [], sids = [];
+  if (ph.version !== FORMAT_VERSION) add("error", loc + " › version", "doit valoir « " + FORMAT_VERSION + " ».");
+  if (Array.isArray(ph.scenes) && !ph.scenes.length) add("error", loc + " › scenes", "aucune scène définie (V2 : la scène pilote vue, média, overlays et prompteur).");
   scenesOf(ph).forEach((s, i) => {
     if (!isObj(s)) { add("error", loc + " › scène " + (i + 1), "doit être un objet."); return; }
     const sl = loc + " › scène « " + (s.name || i + 1) + " »";
-    for (const f of ["name", "view", "media", "theme", "prompteur"]) if (!isStr(s[f])) add("error", sl, f + " doit être une chaîne.");
-    if (isStr(s.name)) { if (!s.name.trim()) add("error", sl, "nom de scène vide."); else if (snames.includes(s.name)) add("error", sl, "nom de scène en double."); snames.push(s.name); }
+    for (const f of ["id", "name", "view", "media", "theme", "prompteur"]) if (!isStr(s[f])) add("error", sl, f + " doit être une chaîne.");
+    if (isStr(s.id)) { if (!SCENE_ID.test(s.id)) add("error", sl, "identifiant « " + s.id + " » invalide (lettres, chiffres, « _ » et « - », 64 caractères max) : il est utilisé dans les appels Companion."); else if (sids.includes(s.id)) add("error", sl, "identifiant « " + s.id + " » en double."); sids.push(s.id); }
+    if (!isObj(s.overlays)) add("error", sl, "overlays doit être un objet { }.");
+    else {
+      for (const k of OVERLAY_KEYS) if (typeof s.overlays[k] !== "boolean") add("error", sl, "overlays." + k + " doit être true ou false.");
+      for (const k of Object.keys(s.overlays)) if (!OVERLAY_KEYS.includes(k)) add("warning", sl, "overlay inconnu « " + k + " » (ignoré par les overlays).");
+      if (s.overlays.media === true && isStr(s.media) && !s.media) add("warning", sl, "le bandeau média est activé mais la scène n'a pas de média.");
+    }
+    if (isStr(s.name)) { if (!s.name.trim()) add("error", sl, "nom de scène vide."); else if (snames.includes(s.name)) add("warning", sl, "nom de scène en double (l'identifiant reste unique)."); snames.push(s.name); }
     if (isStr(s.view) && !(s.view in views)) add("error", sl, "la vue « " + s.view + " » n'existe pas.");
     if (isStr(s.media) && s.media && !mnames.includes(s.media)) add("error", sl, "le média « " + s.media + " » n'existe pas.");
     if (isStr(s.theme) && !themes.includes(s.theme)) add("error", sl, "le thème « " + s.theme + " » n'existe pas.");
     if (isStr(s.prompteur) && s.prompteur) {
       if (!s.prompteur.toLowerCase().endsWith(".txt")) add("warning", sl, "le fichier de prompteur devrait être un .txt.");
-      if (P && !(s.prompteur in P.prompteurs)) add("warning", sl, "fichier de prompteur « " + s.prompteur + " » absent du projet.");
+      if (P && !(s.prompteur in P.prompteurs)) add("error", sl, "fichier de prompteur « " + s.prompteur + " » absent du projet.");
     }
     if (isStr(s.view) && isStr(s.media) && s.media && s.view in views && !s.view.includes("media") && s.view.endsWith("_only"))
       add("info", sl, "un média est associé mais la vue « " + s.view + " » semble ne pas en afficher.");
-    for (const f of Object.keys(s)) if (!["name", "view", "media", "theme", "prompteur"].includes(f)) add("info", sl, "champ inconnu « " + f + " » conservé.");
+    for (const f of Object.keys(s)) if (!["id", "name", "view", "media", "theme", "prompteur", "overlays"].includes(f)) add("info", sl, "champ inconnu « " + f + " » conservé.");
   });
-  for (const k of Object.keys(ph)) if (!["template", "media", "scenes", "views", "themes"].includes(k) && !/^intv\d+$/.test(k)) add("info", loc, "champ inconnu « " + k + " » conservé.");
+  if ("name" in ph && !isStr(ph.name)) add("error", loc, "name doit être une chaîne.");
+  for (const k of Object.keys(ph)) if (!["version", "name", "template", "media", "scenes", "views", "themes"].includes(k) && !/^intv\d+$/.test(k)) add("info", loc, "champ inconnu « " + k + " » conservé.");
   return out;
 }
 function validateProject() {
@@ -792,7 +862,7 @@ async function loadStream(name) {
       try {
         const o = JSON.parse(t);
         if (!isObj(o)) throw new Error("le fichier ne contient pas un objet JSON.");
-        phases.push(o);
+        phases.push(migratePhase(o, notes, f.dir));
       } catch (e) { notes.push(["warning", f.dir, "phase ignorée : JSON invalide (" + e.message + ")."]); }
     }
     const p = { name, phases, prompteurs: d.prompteurs || {}, medias: {}, fixedPaths: [], origin: "folder", notes };
@@ -813,6 +883,7 @@ async function importPhaseFile(file, mode) {
   let o;
   try { o = JSON.parse(t); if (!isObj(o)) throw new Error("le fichier ne contient pas un objet JSON de phase."); }
   catch (e) { return toast("JSON invalide : " + e.message, "err"); }
+  migratePhase(o, mode === "new" ? notes : (P ? P.notes : notes), file.name);
   if (mode === "new") {
     if (!(await leaveOk())) return;
     let name = "stream1";
@@ -883,7 +954,7 @@ function pagePhases() {
 function pageSpeaker() {
   const ph = phase();
   if (!isObj(ph.intv1)) return h("div", {}, h("h1", {}, "Intervenant"), h("div", { class: "card" }, h("p", {}, "Cette phase n'a pas d'intervenant principal (intv1)."),
-    h("button", { class: "primary", onclick: () => { const o = {}; for (const [k, v] of Object.entries(ph)) { o[k] = v; if (k === "template") o.intv1 = { name: "", bgccolor: "336699", box: 1 }; } if (!o.intv1) o.intv1 = { name: "", bgccolor: "336699", box: 1 }; P.phases[cur] = o; changed(true); } }, "Créer intv1")));
+    h("button", { class: "primary", onclick: () => { const o = {}; for (const [k, v] of Object.entries(ph)) { o[k] = v; if (k === "template") o.intv1 = { name: "", function: "", bgccolor: "336699", box: 1 }; } if (!o.intv1) o.intv1 = { name: "", function: "", bgccolor: "336699", box: 1 }; P.phases[cur] = o; changed(true); } }, "Créer intv1")));
   const sp = ph.intv1;
   const hex = h("input", { value: isStr(sp.bgccolor) ? sp.bgccolor : "", maxlength: 7, style: "width:110px", class: "mono" });
   const color = h("input", { type: "color", value: /^[0-9A-Fa-f]{6}$/.test(sp.bgccolor) ? "#" + sp.bgccolor : "#336699" });
@@ -899,6 +970,7 @@ function pageSpeaker() {
     h("h1", {}, "Intervenant — " + pid(cur)),
     h("div", { class: "card", style: "max-width:640px" },
       h("div", { class: "grid2" }, field("Nom (name)", nameIn),
+        field("Fonction (function)", bindText(sp, "function", { style: "width:100%", placeholder: "Ex. Présentateur", "data-field": "function" }), "Affichée sous le nom dans l'overlay Intervenant."),
         field("Box SuperSource (box)", selectOf(["1", "2", "3", "4"], String(sp.box), (v) => { sp.box = +v; changed(); }))),
       h("div", { style: "margin-top:12px" }, field("Couleur (bgccolor, 6 caractères hexadécimaux sans #)", h("div", { class: "row" }, color, hex))),
       h("div", { style: "margin-top:14px" }, swatch)),
@@ -1203,23 +1275,31 @@ function pageScenes() {
   const move = (i, d) => { const j = i + d; if (j < 0 || j >= sc.length) return; [sc[i], sc[j]] = [sc[j], sc[i]]; changed(true); };
   return h("div", {},
     h("h1", {}, "Scènes — " + pid(cur)),
-    h("p", { class: "muted" }, "Chaque scène associe une vue SuperSource, un média (facultatif), un thème et un texte de prompteur (facultatif)."),
+    h("p", { class: "muted" }, "Chaque scène a un identifiant unique (utilisé par Companion : scene_set&scene=…) et définit sa vue SuperSource, son média (facultatif), son thème, son texte de prompteur (facultatif) et les overlays visibles."),
     h("div", { class: "card" },
-      sc.length ? h("table", {}, h("tr", {}, h("th", { style: "width:34px" }, "#"), h("th", {}, "Nom"), h("th", {}, "Vue"), h("th", {}, "Média"), h("th", {}, "Thème"), h("th", {}, "Prompteur"), h("th", {})),
+      sc.length ? h("table", {}, h("tr", {}, h("th", { style: "width:34px" }, "#"), h("th", {}, "Identifiant"), h("th", {}, "Nom"), h("th", {}, "Vue"), h("th", {}, "Média"), h("th", {}, "Thème"), h("th", {}, "Prompteur"), h("th", {}, "Overlays"), h("th", {})),
         sc.map((s, i) => isObj(s) ? h("tr", {},
           h("td", { class: "muted" }, i + 1),
+          h("td", {}, bindText(s, "id", { class: "mono", style: "width:120px", "data-field": "scene-id", maxlength: 64 }, (v) => {
+            const others = sc.filter((x) => x !== s).map((x) => x.id);
+            if (!SCENE_ID.test(v) || others.includes(v)) { toast("Identifiant invalide ou déjà utilisé (lettres, chiffres, _ et -).", "err"); }
+            changed(true); })),
           h("td", {}, bindText(s, "name")),
           h("td", {}, selectOf(views, s.view, (x) => { s.view = x; changed(true); })),
           h("td", {}, selectOf(medias, s.media, (x) => { s.media = x; changed(true); }, "— aucun —")),
           h("td", {}, selectOf(themes, s.theme, (x) => { s.theme = x; changed(true); })),
           h("td", {}, selectOf(texts, s.prompteur, (x) => { s.prompteur = x; changed(true); }, "— aucun —")),
+          h("td", { style: "white-space:nowrap" }, OVERLAY_KEYS.map((k) => h("label", { title: OVERLAY_LABELS[k], style: "display:inline-flex;align-items:center;gap:2px;margin-right:6px;font-size:12px" },
+            h("input", { type: "checkbox", "data-overlay": k, checked: isObj(s.overlays) && s.overlays[k] === true,
+              onchange: (e) => { if (!isObj(s.overlays)) s.overlays = defaultOverlays(s.media); s.overlays[k] = e.target.checked; changed(); } }),
+            OVERLAY_LABELS[k].slice(0, 3)))),
           h("td", { style: "white-space:nowrap;text-align:right" },
             h("button", { class: "small", disabled: i === 0, onclick: () => move(i, -1) }, "↑"), " ",
             h("button", { class: "small", disabled: i === sc.length - 1, onclick: () => move(i, 1) }, "↓"), " ",
-            h("button", { class: "small", onclick: () => { const c = clone(s); c.name = uniqueName(String(s.name) + " (copie)", sc.map((x) => x.name), " "); sc.splice(i + 1, 0, c); changed(true); } }, "Dupliquer"), " ",
-            h("button", { class: "small danger", onclick: () => { sc.splice(i, 1); changed(true); } }, "×"))) : h("tr", {}, h("td", { colspan: 7 }, "Scène invalide (non modifiable ici).")))) : h("p", { class: "muted" }, "Aucune scène."),
+            h("button", { class: "small", onclick: () => { const c = clone(s); c.name = uniqueName(String(s.name) + " (copie)", sc.map((x) => x.name), " "); c.id = uniqueSceneId(String(s.id) + "_copie", new Set(sc.map((x) => x.id))); sc.splice(i + 1, 0, c); changed(true); } }, "Dupliquer"), " ",
+            h("button", { class: "small danger", onclick: () => { sc.splice(i, 1); changed(true); } }, "×"))) : h("tr", {}, h("td", { colspan: 9 }, "Scène invalide (non modifiable ici).")))) : h("p", { class: "muted" }, "Aucune scène."),
       h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "primary", onclick: () => {
-        sc.push({ name: uniqueName("scène " + (sc.length + 1), sc.map((x) => x.name)), view: views[0] || "", media: "", theme: themes[0] || "", prompteur: "" }); changed(true); } }, "Ajouter une scène"))));
+        sc.push({ id: uniqueSceneId("scene_" + String(sc.length + 1).padStart(2, "0"), new Set(sc.map((x) => x.id))), name: uniqueName("scène " + (sc.length + 1), sc.map((x) => x.name)), view: views[0] || "", media: "", theme: themes[0] || "", prompteur: "", overlays: defaultOverlays("") }); changed(true); } }, "Ajouter une scène"))));
 }
 
 /* =========================================================================
@@ -1601,7 +1681,7 @@ document.addEventListener("keydown", (e) => {
 });
 window.addEventListener("beforeunload", () => { if (P && dirty) saveDraft(); });
 window.Generateur = {
-  get project() { return P; }, get cur() { return cur; }, validate: validateProject, dumps, go, loadStream,
+  get project() { return P; }, get cur() { return cur; }, validate: validateProject, dumps, go, loadStream, migratePhase, newPhase,
   /** Pour les tests : utiliser un dossier déjà ouvert (ex. stockage privé du navigateur). */
   async useFolder(handle) { await setRoot(handle, false); renderAll(); },
 };

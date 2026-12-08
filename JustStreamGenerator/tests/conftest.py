@@ -11,6 +11,21 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 FIXTURES = Path(__file__).resolve().parent / "php_fixture"
 REFERENCE = FIXTURES / "phase_1_reference.json"
+REFERENCE_V2 = REFERENCE.parent / "phase_1_v2.json"
+
+
+def strip_v2(data: dict) -> dict:
+    """Retire les ajouts de la migration V1 -> V2 (version, function, id, overlays)."""
+    import copy
+    d = copy.deepcopy(data)
+    d.pop("version", None)
+    for k, v in d.items():
+        if k.startswith("intv") and isinstance(v, dict) and v.get("function") == "":
+            v.pop("function")
+    for sc in d.get("scenes", []):
+        sc.pop("id", None)
+        sc.pop("overlays", None)
+    return d
 
 # Les tests n'utilisent jamais le dossier de configuration réel.
 os.environ.setdefault("JUSTSTREAM_CONFIG_DIR", str(ROOT / ".pytest_config"))

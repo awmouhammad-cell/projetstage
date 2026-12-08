@@ -124,11 +124,11 @@ async function test(name, fn) {
                fs: ct.fontSize, color: ct.color, th: t.getBoundingClientRect().height, ws: ct.whiteSpace,
                body: getComputedStyle(document.body).backgroundColor, n: document.body.querySelectorAll("button, h1, h2, input").length };
     });
-    assert.deepStrictEqual([s.h, s.w], [60, 1920]);
+    assert.deepStrictEqual([Math.round(s.h * 100) / 100, Math.round(s.w * 100) / 100], [60, 1920]);  // arrondi sous-pixel de Chromium
     assert.strictEqual(s.bg, "rgba(0, 0, 0, 0.6)");
     assert.strictEqual(s.fs, "28px");
     assert.strictEqual(s.color, "rgb(255, 255, 255)");
-    assert.strictEqual(s.th, 60);
+    assert.strictEqual(Math.round(s.th * 100) / 100, 60);
     assert.strictEqual(s.ws, "pre");
     assert.strictEqual(s.body, "rgba(0, 0, 0, 0)");
     assert.strictEqual(s.n, 0, "contrôle visible dans la page OBS");

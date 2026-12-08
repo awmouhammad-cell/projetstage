@@ -38,6 +38,11 @@ class SpeakerPage(BasePage):
         self.name.textEdited.connect(self._name)
         form.addRow("Nom (name)", self.name)
 
+        self.function = QLineEdit()
+        self.function.setPlaceholderText("Ex. Présentateur — affiché sous le nom dans l'overlay")
+        self.function.textEdited.connect(self._function)
+        form.addRow("Fonction (function)", self.function)
+
         crow = QHBoxLayout()
         self.color_btn = ColorButton()
         self.color_btn.color_changed.connect(self._color)
@@ -67,7 +72,7 @@ class SpeakerPage(BasePage):
 
         act = QHBoxLayout()
         b_all = button("Appliquer à toutes les phases", "copy",
-                       tooltip="Copier nom, couleur et box dans toutes les phases du stream")
+                       tooltip="Copier nom, fonction, couleur et box dans toutes les phases du stream")
         b_all.clicked.connect(self._apply_all)
         act.addWidget(b_all)
         act.addStretch()
@@ -101,6 +106,8 @@ class SpeakerPage(BasePage):
         self.title.setText(f"Phase {phase_id(self.c.phase_index)} — intv1")
         if self.name.text() != str(sp.name):
             self.name.setText(str(sp.name))
+        if self.function.text() != str(sp.function):
+            self.function.setText(str(sp.function))
         self.hex.setText(str(sp.bgccolor))
         self.color_btn.set_hex(str(sp.bgccolor))
         set_value_silently(self.box, sp.box if isinstance(sp.box, int) else 1)
@@ -134,6 +141,11 @@ class SpeakerPage(BasePage):
         self.mutate("Nom de l'intervenant", lambda: setattr(sp, "name", text),
                     merge_key=f"speaker-name-{id(sp)}")
         self._preview()
+
+    def _function(self, text: str) -> None:
+        sp = self.c.phase.primary_speaker
+        self.mutate("Fonction de l'intervenant", lambda: setattr(sp, "function", text),
+                    merge_key=f"speaker-function-{id(sp)}")
 
     def _set_color(self, value: str) -> None:
         sp = self.c.phase.primary_speaker
@@ -172,6 +184,6 @@ class SpeakerPage(BasePage):
         def do():
             for ph in p.phases:
                 sp = ph.primary_speaker
-                sp.name, sp.bgccolor, sp.box = src.name, src.bgccolor, src.box
+                sp.name, sp.function, sp.bgccolor, sp.box = src.name, src.function, src.bgccolor, src.box
         self.mutate("Intervenant appliqué à toutes les phases", do)
         self.c.message.emit("success", "Intervenant appliqué à toutes les phases.")

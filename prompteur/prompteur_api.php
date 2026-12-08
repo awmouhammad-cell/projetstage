@@ -6,14 +6,20 @@
  *   POST prompteur_api.php?action=prompteur_show | hide | toggle | play | pause | toggle_play
  *                     | speed_up | speed_down | restart | reload
  *   POST prompteur_api.php?action=prompteur_set_speed&value=150
- *   POST prompteur_api.php?action=prompteur_scene&scene=2        (choisir la scène)
- *   POST prompteur_api.php?action=prompteur_scene_auto           (scène déduite de la vue)
+ *   POST prompteur_api.php?action=prompteur_scene&scene=scene_02  (imposer le texte d'une scène)
+ *   POST prompteur_api.php?action=prompteur_scene_auto            (revenir au texte de la scène active)
  *
- * Seul prompteur_state.json (à côté de ce fichier) est écrit.
- * Le dossier des streams et vos JSON ne sont jamais modifiés.
+ * V2 : le texte affiché est celui de la scène active de l'état central
+ * (state_current.json, partagé avec l'API principale et les overlays, calculé
+ * par juststream_state.php). prompteur_scene / prompteur_scene_auto modifient
+ * seulement le champ "prompteur_override" de cet état (sous verrou).
+ * L'affichage (visible, lecture, vitesse) reste dans prompteur_state.json.
+ * Vos JSON de phase ne sont jamais modifiés. Aucune extension mbstring requise.
  */
 
 declare(strict_types=1);
+
+require_once __DIR__ . '/juststream_state.php';
 
 /* ==========================================================================
    CONFIGURATION — à vérifier lors de l'installation
@@ -45,9 +51,6 @@ $CFG = [
     // Les lignes du fichier sont mises bout à bout avec ce séparateur.
     'line_separator' => '   •   ',
 
-    // Si plusieurs scènes utilisent la vue courante, garder celle dont le média
-    // correspond au média courant (state_media.json).
-    'use_media_to_disambiguate' => true,
 
     // ------------------------------------------------------------ état
     // Fichier d'état du prompteur, créé automatiquement à côté de ce fichier
@@ -94,6 +97,11 @@ $CFG = [
 ];
 // @@OVERRIDES@@
 
+js_config([
+    'phase_filename' => $CFG['phase_filename'],
+    'text_dirs' => $CFG['text_dirs'],
+]);
+
 /* ==========================================================================
    LECTURE DE L'INFRASTRUCTURE (lecture seule)
    ========================================================================== */
@@ -118,60 +126,18 @@ function pr_entries(string $dir): array
     return $list === false ? [] : array_values(array_filter($list, fn($e) => $e !== '.' && $e !== '..'));
 }
 
-/** JSON (tableau) ou null ; aucune écriture. */
-function pr_read_json(string $path, string $rootReal, int $max = 2097152, ?string &$err = null)
-{
-    $err = null;
-    if (!is_file($path)) { $err = 'absent'; return null; }
-    if (!pr_inside($path, $rootReal)) { $err = 'hors racine'; return null; }
-    $size = @filesize($path);
-    if ($size === false || $size > $max) { $err = 'trop volumineux'; return null; }
-    $c = @file_get_contents($path);
-    if ($c === false) { $err = 'illisible'; return null; }
-    $d = json_decode($c, true);
-    if (!is_array($d)) { $err = 'JSON invalide'; return null; }
-    return $d;
-}
-
-function pr_state_value(string $path, string $key, string $rootReal, array &$warn, string $label)
-{
-    if (!is_file($path)) {
-        return null;
-    }
-    $err = null;
-    $d = pr_read_json($path, $rootReal, 65536, $err);
-    if ($d === null) {
-        $warn[] = "$label : fichier d'état illisible ($err), valeur par défaut utilisée.";
-        return null;
-    }
-    return $d[$key] ?? null;
-}
-
 function pr_clean(?string $s, int $max = 200): string
 {
-    if ($s === null) return '';
-    if (!mb_check_encoding($s, 'UTF-8')) $s = mb_convert_encoding($s, 'UTF-8', 'UTF-8');
-    $s = trim(preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $s) ?? '');
-    return mb_strlen($s) > $max ? mb_substr($s, 0, $max) : $s;
+    return $s === null ? '' : (js_clean($s, $max) ?? '');
 }
 
-function pr_basename_any(string $p): string
-{
-    $parts = preg_split('#[\\\\/]+#', $p) ?: [];
-    return (string)end($parts);
-}
-
-/**
- * Contexte courant : stream, phase, vue, média, scènes de la phase.
- * Même logique que l'API existante (valeur de repli = premier élément), mais
- * la valeur de repli n'est jamais enregistrée.
- */
+/** Contexte courant calculé par la bibliothèque commune (jamais enregistré ici). */
 function pr_context(array $cfg, array &$warn): array
 {
     $ctx = ['ok' => false, 'root' => null, 'stream' => null, 'stream_source' => null,
             'phase' => null, 'phase_source' => null, 'phase_file' => null, 'view' => null,
-            'view_source' => null, 'media_file' => null, 'media_name' => null, 'scenes' => []];
-
+            'view_source' => null, 'scene' => null, 'scene_source' => null, 'scenes' => [],
+            'prompteur' => null, 'prompteur_source' => null, 'scene_seq' => 0, 'model' => null];
     $root = rtrim((string)$cfg['stream_root'], '/');
     $rootReal = $root !== '' ? realpath($root) : false;
     if ($rootReal === false || !is_dir($rootReal)) {
@@ -180,132 +146,36 @@ function pr_context(array $cfg, array &$warn): array
     }
     $ctx['ok'] = true;
     $ctx['root'] = $rootReal;
-
-    // Streams (getStreams)
-    $streams = [];
-    foreach (pr_entries($rootReal) as $e) {
-        if ($e !== 'state.json' && is_dir("$rootReal/$e")) $streams[] = $e;
-    }
-    usort($streams, 'strnatcasecmp');
-    if (!$streams) { $warn[] = 'Aucun stream disponible.'; return $ctx; }
-    $want = pr_state_value("$rootReal/state.json", 'current_stream', $rootReal, $warn, 'Stream');
-    $stream = (pr_is_name($want) && in_array($want, $streams, true)) ? $want : $streams[0];
-    $ctx['stream_source'] = $stream === $want ? 'state' : 'fallback';
-    if (!pr_is_name($stream) || !pr_inside("$rootReal/$stream", $rootReal)) {
-        $warn[] = 'Nom de stream non conforme : ignoré.';
-        return $ctx;
-    }
-    $ctx['stream'] = $stream;
-    $sp = "$rootReal/$stream";
-
-    // Phases (getPhases / getAllPhases)
-    $phases = [];
-    if (is_dir("$sp/phases")) {
-        foreach (pr_entries("$sp/phases") as $e) {
-            if (!is_dir("$sp/phases/$e")) continue;
-            foreach (pr_entries("$sp/phases/$e") as $f) {
-                if (preg_match('/^phase_.*\.json$/i', $f) && is_file("$sp/phases/$e/$f")) { $phases[] = $e; break; }
-            }
+    $st = js_state_load($rootReal, $info);
+    if ($info['corrupt']) $warn[] = 'state_current.json illisible : état reconstruit depuis les anciens fichiers.';
+    $ctx['scene_seq'] = $st['scene_seq'];
+    $c = js_context($rootReal, $st);
+    foreach ($c['warnings'] as $w) $warn[] = $w;
+    if ($c['stream'] === null) { $warn[] = 'Aucun stream disponible.'; return $ctx; }
+    $ctx['stream'] = $c['stream'];
+    $ctx['stream_source'] = $c['stream_source'] === 'fallback' ? 'fallback' : 'state';
+    if (!$c['phase_valid']) { $warn[] = 'Aucune phase dans le stream.'; return $ctx; }
+    $ctx['phase'] = $c['phase'];
+    $ctx['phase_source'] = $c['phase_source'] === 'fallback' ? 'fallback' : 'state';
+    $ctx['phase_file'] = $c['phase_file'];
+    $ctx['model'] = $c['model'];
+    $ctx['view'] = $c['view'];
+    $ctx['view_source'] = $c['view_source'] === 'fallback' ? 'fallback' : ($c['view_source'] ? 'state' : null);
+    if ($c['model'] !== null) {
+        foreach ($c['model']['scenes'] as $sc) {
+            $ctx['scenes'][] = ['index' => $sc['index'], 'id' => $sc['id'], 'name' => pr_clean($sc['name']),
+                                'view' => $sc['view'], 'media' => $sc['media'], 'prompteur' => $sc['prompteur']];
         }
     }
-    usort($phases, 'strnatcasecmp');
-    if (!$phases) { $warn[] = 'Aucune phase dans le stream.'; return $ctx; }
-    $want = pr_state_value("$sp/state.json", 'current_phase', $rootReal, $warn, 'Phase');
-    $phase = (pr_is_name($want) && in_array($want, $phases, true)) ? $want : $phases[0];
-    $ctx['phase_source'] = $phase === $want ? 'state' : 'fallback';
-    if (!pr_is_name($phase)) { $warn[] = 'Identifiant de phase non conforme.'; return $ctx; }
-    $ctx['phase'] = $phase;
-    $pd = "$sp/phases/$phase";
-
-    // Fichier de phase (getPhaseFilePath : phase.json puis phase_*.json)
-    $pf = '';
-    $pref = basename((string)$cfg['phase_filename']);
-    if ($pref !== '' && is_file("$pd/$pref")) {
-        $pf = "$pd/$pref";
-    } else {
-        foreach (pr_entries($pd) as $f) {
-            if (preg_match('/^phase_.*\.json$/i', $f)) { $pf = "$pd/$f"; break; }
-        }
-    }
-    $err = null;
-    $data = $pf !== '' ? pr_read_json($pf, $rootReal, 2097152, $err) : null;
-    $ctx['phase_file'] = $pf !== '' ? basename($pf) : null;
-    if ($data === null) { $warn[] = 'Fichier de phase illisible' . ($err ? " ($err)" : '') . '.'; return $ctx; }
-
-    // Vue courante (state_view.json de la phase)
-    $views = [];
-    if (isset($data['views']) && is_array($data['views'])) {
-        $views = array_is_list($data['views'])
-            ? array_values(array_filter($data['views'], 'is_string'))
-            : array_map('strval', array_keys($data['views']));
-    }
-    if ($views) {
-        $want = pr_state_value("$pd/state_view.json", 'current_view', $rootReal, $warn, 'Vue');
-        $ctx['view'] = (is_string($want) && in_array($want, $views, true)) ? $want : $views[0];
-        $ctx['view_source'] = $ctx['view'] === $want ? 'state' : 'fallback';
-    }
-
-    // Média courant (state_media.json) -> nom logique dans la phase
-    $mf = pr_state_value("$sp/state_media.json", 'current_media', $rootReal, $warn, 'Média');
-    if (is_string($mf) && $mf !== '' && $mf === basename($mf) && strpbrk($mf, "\\/\0") === false) {
-        $ctx['media_file'] = $mf;
-        foreach (($data['media'] ?? []) as $m) {
-            if (is_array($m) && is_string($m['path'] ?? null) && pr_basename_any($m['path']) === $mf) {
-                $ctx['media_name'] = is_string($m['name'] ?? null) ? $m['name'] : null;
-                break;
-            }
-        }
-    }
-
-    // Scènes
-    if (isset($data['scenes']) && is_array($data['scenes'])) {
-        foreach (array_values($data['scenes']) as $i => $s) {
-            if (!is_array($s)) continue;
-            $ctx['scenes'][] = [
-                'index' => $i + 1,
-                'name' => pr_clean(is_string($s['name'] ?? null) ? $s['name'] : ''),
-                'view' => is_string($s['view'] ?? null) ? $s['view'] : '',
-                'media' => is_string($s['media'] ?? null) ? $s['media'] : '',
-                'prompteur' => is_string($s['prompteur'] ?? null) ? $s['prompteur'] : '',
-            ];
-        }
+    $ctx['scene'] = $c['scene'];
+    $ctx['scene_source'] = $c['scene_source'];
+    if ($c['prompteur_scene'] !== null) {
+        $ps = $c['prompteur_scene'];
+        $ctx['prompteur'] = ['index' => $ps['index'], 'id' => $ps['id'], 'name' => pr_clean($ps['name']), 'prompteur' => $ps['prompteur']];
+        $ctx['prompteur_source'] = $c['prompteur_source'] === 'manual' ? 'manual'
+            : ($c['scene_source'] === 'state' ? 'state' : 'inferred');
     }
     return $ctx;
-}
-
-/**
- * Scène dont le prompteur est utilisé.
- *  1. scène choisie depuis Companion (prompteur_scene), si elle concerne le
- *     stream et la phase courants ;
- *  2. sinon scène déduite de la vue courante, seulement si c'est sans ambiguïté.
- * Retourne [scène|null, source, raison].
- */
-function pr_pick_scene(array $ctx, array $state, array $cfg): array
-{
-    $scenes = $ctx['scenes'];
-    if (!$scenes) return [null, null, 'aucune scène dans la phase'];
-    $here = $ctx['stream'] . '/' . $ctx['phase'];
-
-    if (($state['scene_mode'] ?? 'auto') === 'manual' && ($state['scene_context'] ?? null) === $here) {
-        foreach ($scenes as $s) {
-            if ($s['index'] === $state['scene']) return [$s, 'manual', ''];
-        }
-        return [null, 'manual', 'la scène choisie n\'existe plus dans la phase'];
-    }
-
-    if ($ctx['view'] === null) return [null, null, 'aucune vue'];
-    $c = array_values(array_filter($scenes, fn($s) => $s['view'] === $ctx['view']));
-    if (count($c) > 1 && !empty($cfg['use_media_to_disambiguate'])) {
-        $m = (string)($ctx['media_name'] ?? '');
-        $byMedia = array_values(array_filter($c, fn($s) => $s['media'] === $m));
-        if ($byMedia) $c = $byMedia;
-    }
-    if (count($c) === 1) return [$c[0], 'inferred', ''];
-    if (!$c) return [null, null, 'aucune scène n\'utilise la vue courante'];
-    // Plusieurs scènes possibles : acceptable si elles ont toutes le même prompteur.
-    $files = array_unique(array_map(fn($s) => $s['prompteur'], $c));
-    if (count($files) === 1) return [$c[0], 'inferred', ''];
-    return [null, null, 'plusieurs scènes utilisent la vue courante : choisissez-la avec prompteur_scene'];
 }
 
 /** Nom de fichier texte accepté (nom simple, extension autorisée). */
@@ -324,14 +194,11 @@ function pr_decode_text(string $raw): string
     if (strncmp($raw, "\xEF\xBB\xBF", 3) === 0) {
         $raw = substr($raw, 3);
     } elseif (strncmp($raw, "\xFF\xFE", 2) === 0) {
-        return mb_convert_encoding(substr($raw, 2), 'UTF-8', 'UTF-16LE');
+        return js_utf16_to_utf8(substr($raw, 2), false);
     } elseif (strncmp($raw, "\xFE\xFF", 2) === 0) {
-        return mb_convert_encoding(substr($raw, 2), 'UTF-8', 'UTF-16BE');
+        return js_utf16_to_utf8(substr($raw, 2), true);
     }
-    if (!mb_check_encoding($raw, 'UTF-8')) {
-        $raw = mb_convert_encoding($raw, 'UTF-8', 'Windows-1252');
-    }
-    return $raw;
+    return js_utf8_valid($raw) ? $raw : js_cp1252_to_utf8($raw);
 }
 
 /** Texte prêt à afficher sur une seule ligne. */
@@ -346,7 +213,7 @@ function pr_one_line(string $text, array $cfg): string
     }
     $s = implode((string)$cfg['line_separator'], $out);
     $max = (int)$cfg['max_text_chars'];
-    return mb_strlen($s) > $max ? mb_substr($s, 0, $max) : $s;
+    return js_truncate($s, $max);
 }
 
 /**
@@ -493,9 +360,6 @@ function pr_default_state(array $cfg): array
         'speed' => (int)$cfg['speed_default'],
         'restart_token' => 0,
         'reload_token' => 0,
-        'scene_mode' => 'auto',
-        'scene' => null,
-        'scene_context' => null,
         'revision' => 0,
         'updated_at' => null,
         'last_action' => null,
@@ -513,12 +377,6 @@ function pr_sanitize_state($s, array $cfg): array
     }
     foreach (['restart_token', 'reload_token', 'revision'] as $k) {
         if (is_int($s[$k] ?? null) && $s[$k] >= 0) $d[$k] = $s[$k] % 1000000000;
-    }
-    if (($s['scene_mode'] ?? '') === 'manual' && is_int($s['scene'] ?? null) && $s['scene'] >= 1
-        && is_string($s['scene_context'] ?? null) && preg_match('#^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,64}$#', $s['scene_context'])) {
-        $d['scene_mode'] = 'manual';
-        $d['scene'] = $s['scene'];
-        $d['scene_context'] = $s['scene_context'];
     }
     if (is_string($s['updated_at'] ?? null)) $d['updated_at'] = substr($s['updated_at'], 0, 40);
     if (is_string($s['last_action'] ?? null) && in_array($s['last_action'], PR_WRITE_ACTIONS, true)) {
@@ -590,12 +448,23 @@ function pr_public_state(array $s): array
         'speed' => $s['speed'],
         'restart_token' => $s['restart_token'],
         'reload_token' => $s['reload_token'],
-        'scene_mode' => $s['scene_mode'],
-        'scene' => $s['scene'],
         'revision' => $s['revision'],
         'updated_at' => $s['updated_at'],
         'last_action' => $s['last_action'],
     ];
+}
+
+/**
+ * État public complété par la scène : restart_token augmente aussi à chaque
+ * changement de scène de l'état central, ce qui relance le texte au début.
+ */
+function pr_public_with_scene(array $s, array $content): array
+{
+    $p = pr_public_state($s);
+    $p['restart_token'] = ($p['restart_token'] + (int)($content['scene_seq'] ?? 0)) % 1000000000;
+    $p['scene_mode'] = ($content['scene']['source'] ?? '') === 'manual' ? 'manual' : 'auto';
+    $p['scene'] = $content['scene']['id'] ?? null;
+    return $p;
 }
 
 // ------------------------------------------------------------------ contenu
@@ -613,12 +482,18 @@ function pr_content(array $cfg, array $state, array &$warn): array
         $out['unavailable'] = true;
         return $out;
     }
-    [$scene, $source, $why] = pr_pick_scene($ctx, $state, $cfg);
+    $out['scene_seq'] = $ctx['scene_seq'];
+    $out['active_scene'] = $ctx['scene'] !== null
+        ? ['id' => $ctx['scene']['id'], 'index' => $ctx['scene']['index'], 'name' => pr_clean($ctx['scene']['name'])] : null;
+    $scene = $ctx['prompteur'];
     if ($scene !== null) {
-        $out['scene'] = ['index' => $scene['index'], 'name' => $scene['name'], 'source' => $source];
-    } elseif ($why !== '') {
-        $out['reason'] = $why;
-        if (str_starts_with($why, 'plusieurs') || $source === 'manual') $warn[] = ucfirst($why) . '.';
+        $out['scene'] = ['index' => $scene['index'], 'id' => $scene['id'], 'name' => $scene['name'], 'source' => $ctx['prompteur_source']];
+    } elseif ($ctx['phase'] === null) {
+        $out['reason'] = 'aucune phase';
+    } elseif (!$ctx['scenes']) {
+        $out['reason'] = 'aucune scène dans la phase';
+    } else {
+        $out['reason'] = 'aucune scène active (fichier V1 : choisissez-la avec scene_set ou prompteur_scene)';
     }
     if ($scene !== null) {
         $t = pr_load_text($ctx, $scene, $cfg, $warn);
@@ -650,6 +525,29 @@ function pr_display(array $cfg): array
 }
 
 // ------------------------------------------------------------------ actions
+/**
+ * Impose (ou annule avec null) le texte d'une scène de la phase courante dans
+ * l'état central. Les scènes, vues et médias ne changent pas.
+ */
+function pr_set_override(array $cfg, ?string $want): void
+{
+    $root = realpath(rtrim((string)$cfg['stream_root'], '/'));
+    if ($root === false) throw new RuntimeException('Dossier des streams inaccessible.');
+    $error = null;
+    js_state_update($root, function (array &$st) use ($root, $want, &$error) {
+        if ($want === null) {
+            $st['prompteur_override'] = null;
+            return;
+        }
+        $c = js_context($root, $st);
+        if (!$c['phase_valid'] || $c['model'] === null) { $error = 'Aucune phase courante.'; return; }
+        $sc = js_find_scene($c['model'], trim($want));
+        if ($sc === null) { $error = 'Scène introuvable dans la phase courante.'; return; }
+        $st['prompteur_override'] = $sc['id'];
+    }, 'prompteur:' . ($want === null ? 'prompteur_scene_auto' : 'prompteur_scene'));
+    if ($error !== null) throw new InvalidArgumentException($error);
+}
+
 function pr_apply(string $action, array $s, array $cfg): array
 {
     $step = (int)$cfg['speed_step'];
@@ -670,24 +568,15 @@ function pr_apply(string $action, array $s, array $cfg): array
         case 'prompteur_restart':     $s['restart_token']++; break;
         case 'prompteur_reload':      $s['reload_token']++; break;
         case 'prompteur_scene_auto':
-            $s['scene_mode'] = 'auto'; $s['scene'] = null; $s['scene_context'] = null;
+            pr_set_override($cfg, null);
+            $s['restart_token']++;
             break;
         case 'prompteur_scene':
             $want = pr_param('scene');
-            if ($want === null || trim($want) === '' || mb_strlen($want) > 200) {
-                throw new InvalidArgumentException('Paramètre scene manquant (numéro ou nom de la scène).');
+            if ($want === null || trim($want) === '' || strlen($want) > 400) {
+                throw new InvalidArgumentException('Paramètre scene manquant (identifiant, numéro ou nom de la scène).');
             }
-            $warn = [];
-            $ctx = pr_context($cfg, $warn);
-            if (!$ctx['ok'] || $ctx['phase'] === null) throw new InvalidArgumentException('Aucune phase courante.');
-            $found = null;
-            foreach ($ctx['scenes'] as $sc) {
-                if ((ctype_digit($want) && $sc['index'] === (int)$want) || $sc['name'] === pr_clean($want)) { $found = $sc; break; }
-            }
-            if ($found === null) throw new InvalidArgumentException('Scène introuvable dans la phase courante.');
-            $s['scene_mode'] = 'manual';
-            $s['scene'] = $found['index'];
-            $s['scene_context'] = $ctx['stream'] . '/' . $ctx['phase'];
+            pr_set_override($cfg, $want);
             $s['restart_token']++;
             break;
     }
@@ -733,6 +622,7 @@ try {
                 'shown' => ($state['visible'] && $text !== '') ? '1' : '0',
                 'has_text' => $text !== '' ? '1' : '0',
                 'scene' => $content['scene']['name'] ?? '',
+                'scene_id' => $content['scene']['id'] ?? '',
                 'file' => (string)($content['file'] ?? ''),
             ];
             if (!array_key_exists($field, $values)) { pr_fail('Champ inconnu.', 400, 'prompteur_get_state'); return; }
@@ -743,7 +633,7 @@ try {
         }
 
         $content['text_hash'] = $hash;
-        $content['length'] = mb_strlen($text);
+        $content['length'] = js_strlen($text);
         if ($known !== null && hash_equals($hash, $known)) {
             unset($content['text']);                 // le client a déjà ce texte
             $content['text_unchanged'] = true;
@@ -754,7 +644,7 @@ try {
             'version' => PR_VERSION,
             'action' => 'prompteur_get_state',
             'time' => date('c'),
-            'state' => pr_public_state($state),
+            'state' => pr_public_with_scene($state, $content),
             'shown' => $state['visible'] && $text !== '',
             'content' => $content,
             'display' => pr_display($CFG),
@@ -786,7 +676,9 @@ try {
         }
     }
     $state = pr_update_state($CFG, fn($s) => pr_apply($action, $s, $CFG));
-    pr_send(['ok' => true, 'api' => 'juststream-prompteur', 'action' => $action, 'state' => pr_public_state($state)]);
+    $w = [];
+    pr_send(['ok' => true, 'api' => 'juststream-prompteur', 'action' => $action,
+             'state' => pr_public_with_scene($state, pr_content($CFG, $state, $w))]);
 } catch (InvalidArgumentException $e) {
     pr_fail($e->getMessage(), 400, $action);
 } catch (RuntimeException $e) {

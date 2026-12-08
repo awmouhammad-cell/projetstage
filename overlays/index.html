@@ -6,7 +6,7 @@
 <title>JustStream — Overlays</title>
 <style>
 /* ==========================================================================
-   JustStream — Overlays V1
+   JustStream — Overlays V2
    Une seule page pour les 6 overlays : index.html?type=intervenant (sujet, media,
    direct, horloge, logo). Sans type : tous les overlays dans la même source.
 
@@ -423,6 +423,14 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
   }
   function obj(v) { return v && typeof v === "object" && !Array.isArray(v) ? v : null; }
 
+  /* Visibilité d'un overlay décidée par la scène active ou par Companion
+     (api.php?action=overlay_show / overlay_hide). ?etat=0 ignore cet état. */
+  function shownByState(d, key) {
+    if (!flag("etat", true)) return true;
+    var o = d && obj(d.overlays);
+    return !(o && o[key] === false);
+  }
+
   /* ------------------------------------------------------------------ données */
   /* Données fictives du mode démonstration (jamais envoyées au serveur). */
   var DEMO = {
@@ -430,7 +438,7 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
     stream: { name: "demo", source: "demo" },
     phase: { id: "p01", file: "phase_1.json", source: "demo", valid: true },
     view: { name: "intv1_media", source: "demo" },
-    speaker: { name: "Momo", color: "336699", box: 1 },
+    speaker: { name: "Momo", function: "Présentateur", color: "336699", box: 1 },
     media: { selected: true, file: "pdf.pdf", name: "bouton", legend: "Bouton du Stream Deck",
              page: 3, in_phase: true, source: "demo" },
     scene: { index: 1, name: "Présentation de JustStream", view: "intv1_media", media: "bouton",
@@ -441,6 +449,7 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
     ],
     themes: ["red", "blue"],
     theme: "red",
+    overlays: { intervenant: true, sujet: true, media: true, direct: true, horloge: true, logo: true },
     warnings: []
   };
 
@@ -656,7 +665,9 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
   /*
    * Démarre un overlay.
    *   render(data) : appelé avec des données valides (API, démo ou aperçu).
-   *   needsData    : false pour les overlays sans données (Direct, Horloge, Logo).
+   *   optionalData : true pour Direct, Horloge et Logo : ils suivent la visibilité
+   *                  de l'état (overlays) et restent affichés si l'API ne répond pas.
+   *   needsData    : false pour un overlay qui n'utilise jamais l'API.
    */
   /* Attend les polices du système (mesure correcte des textes), 1,5 s maximum. */
   var fontsReady = Promise.race([
@@ -705,6 +716,13 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
 
     renderers.push(opts.render);
     if (last) { try { opts.render(last); } catch (e) { /* ignoré */ } }
+    if (opts.optionalData) {
+      // Overlays qui fonctionnent sans données (direct, horloge, logo) : affichés
+      // si l'API ne répond pas, masqués seulement si l'état le demande.
+      setTimeout(function () {
+        if (!last) { try { opts.render(null); } catch (e) { /* ignoré */ } }
+      }, Math.max(500, Number(cfg.timeoutMs) || 2500));
+    }
     if (inPreview || sourceStarted) return;
     sourceStarted = true;
 
@@ -720,7 +738,7 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
 
   window.JustStreamOverlay = {
     config: cfg, param: param, flag: flag, num: num, str: str, obj: obj,
-    DEMO: DEMO, isValidPayload: isValidPayload, subjectText: subjectText, themeName: themeName,
+    DEMO: DEMO, isValidPayload: isValidPayload, shownByState: shownByState, subjectText: subjectText, themeName: themeName,
     Poller: Poller, Presenter: Presenter, fitText: fitText, setText: setText,
     onObsShow: onObsShow, start: start, stats: stats, resolveApiUrl: resolveApiUrl
   };
@@ -752,7 +770,9 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
       J.start({ render: function (d) {
         var sp = J.obj(d && d.speaker);
         var n = sp ? J.str(sp.name, 80) : "";
-        p.update({ visible: n !== "", name: n, role: J.str(J.param("fonction", cfg.intervenant.role), 80) });
+        var role = J.param("fonction", null);
+        if (role === null) role = (sp && J.str(sp["function"], 80)) || cfg.intervenant.role;
+        p.update({ visible: n !== "" && J.shownByState(d, "intervenant"), name: n, role: J.str(role, 80) });
       } });
     },
 
@@ -766,7 +786,7 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
       J.onObsShow(p.replay);
       J.start({ render: function (d) {
         var t = J.subjectText(d);
-        p.update({ visible: t !== "", text: t });
+        p.update({ visible: t !== "" && J.shownByState(d, "sujet"), text: t });
       } });
     },
 
@@ -781,17 +801,17 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
       J.start({ render: function (d) {
         var m = J.obj(d && d.media);
         var legend = m && m.selected === true ? J.str(m.legend, 160) : "";
-        p.update({ visible: legend !== "", legend: legend });
+        p.update({ visible: legend !== "" && J.shownByState(d, "media"), legend: legend });
       } });
     },
 
-    /* 4. Direct : boîte rouge, visibilité pilotée par OBS / Companion. */
+    /* 4. Direct : boîte rouge ; visibilité pilotée par la scène et Companion. */
     direct: function () {
       var root = $(".direct");
       J.setText($(".direct .txt"), J.str(J.param("texte", cfg.direct.text), 24));
       var p = J.Presenter(root, function () {});
       J.onObsShow(p.replay);
-      J.start({ needsData: false, render: function () { p.update({ visible: true }); } });
+      J.start({ optionalData: true, render: function (d) { p.update({ visible: J.shownByState(d, "direct") }); } });
     },
 
     /* 5. Horloge : heure locale du PC qui affiche l'overlay. */
@@ -815,7 +835,7 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
       var p = J.Presenter(root, function () {});
       J.onObsShow(p.replay);
       tick();
-      J.start({ needsData: false, render: function () { p.update({ visible: true }); } });
+      J.start({ optionalData: true, render: function (d) { p.update({ visible: J.shownByState(d, "horloge") }); } });
     },
 
     /* 6. Logo : PNG transparent remplaçable (logo.png ou ?src=). */
@@ -828,7 +848,7 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
       var p = J.Presenter(root, function () {});
       J.onObsShow(p.replay);
       img.addEventListener("load", function () {
-        J.start({ needsData: false, render: function () { p.update({ visible: true }); } });
+        J.start({ optionalData: true, render: function (d) { p.update({ visible: J.shownByState(d, "logo") }); } });
       });
       img.addEventListener("error", function () { root.setAttribute("data-error", "logo introuvable"); });
       if (okSrc) img.src = src; else root.setAttribute("data-error", "adresse de logo refusée");

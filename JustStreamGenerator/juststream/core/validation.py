@@ -74,6 +74,12 @@ def validate_phase(phase: Phase, pid: str = "phase", stream_name: str | None = N
               f"« {phase.template} » diffère du template de référence "
               f"« {C.DEFAULT_TEMPLATE} ».")
 
+    # --- version / migration
+    if str(phase.source_version) != C.FORMAT_VERSION:
+        c.add(INFO, f"{loc} › version",
+              f"fichier V{phase.source_version} migré automatiquement en V{C.FORMAT_VERSION}"
+              + (f" ({'; '.join(phase.migration_notes)})" if phase.migration_notes else "") + ".")
+
     # --- intervenant(s)
     if "intv1" not in phase.speakers:
         c.add(ERROR, f"{loc} › intv1", "intervenant principal absent.")
@@ -81,6 +87,8 @@ def validate_phase(phase: Phase, pid: str = "phase", stream_name: str | None = N
         sl = f"{loc} › {key}"
         if not isinstance(sp.name, str) or not sp.name.strip():
             c.add(WARNING, sl, "le nom de l'intervenant est vide.")
+        if not isinstance(sp.function, str):
+            c.add(ERROR, sl, "function doit être une chaîne.")
         if not isinstance(sp.bgccolor, str) or not HEX_COLOR.match(sp.bgccolor):
             c.add(ERROR, sl, f"bgccolor « {sp.bgccolor} » doit contenir 6 caractères "
                              "hexadécimaux sans « # » (ex. 336699).")
@@ -154,6 +162,9 @@ def validate_phase(phase: Phase, pid: str = "phase", stream_name: str | None = N
                 v = getattr(b, f)
                 if _is_number(v) and (v < 0 or v > mx):
                     c.add(WARNING, bl, f"{f}={v} hors plage usuelle 0–{mx:g} (non vérifiée).")
+            if b.filled:
+                c.add(INFO, bl, f"propriété(s) absente(s) complétée(s) par défaut : {', '.join(b.filled)} "
+                                "(les 4 boxes doivent être complètes pour Companion et l'ATEM).")
             for k in b.extras:
                 c.add(INFO, bl, f"champ inconnu « {k} » conservé.")
 
@@ -206,18 +217,38 @@ def validate_phase(phase: Phase, pid: str = "phase", stream_name: str | None = N
 
     # --- scènes
     scene_names: list[str] = []
+    scene_ids: list[str] = []
     if not phase.scenes and "scenes" not in phase.raw:
-        c.add(WARNING, f"{loc} › scenes", "aucune scène définie.")
+        c.add(ERROR, f"{loc} › scenes", "aucune scène définie (V2 : la scène pilote vue, média, "
+                                        "overlays et prompteur).")
     for i, s in enumerate(phase.scenes):
         sl = f"{loc} › scène « {s.name or i + 1} »"
-        for f in ("name", "view", "media", "theme", "prompteur"):
+        for f in ("id", "name", "view", "media", "theme", "prompteur"):
             if not isinstance(getattr(s, f), str):
                 c.add(ERROR, sl, f"{f} doit être une chaîne.")
+        if isinstance(s.id, str):
+            if not C.SCENE_ID_REGEX.match(s.id):
+                c.add(ERROR, sl, f"identifiant « {s.id} » invalide (lettres, chiffres, « _ » et « - », "
+                                 "64 caractères max) : il est utilisé dans les appels Companion.")
+            elif s.id in scene_ids:
+                c.add(ERROR, sl, f"identifiant « {s.id} » en double.")
+            scene_ids.append(s.id)
+        if not isinstance(s.overlays, dict):
+            c.add(ERROR, sl, "overlays doit être un objet { }.")
+        else:
+            for k in C.OVERLAY_KEYS:
+                if not isinstance(s.overlays.get(k), bool):
+                    c.add(ERROR, sl, f"overlays.{k} doit être true ou false.")
+            for k in s.overlays:
+                if k not in C.OVERLAY_KEYS:
+                    c.add(WARNING, sl, f"overlay inconnu « {k} » (ignoré par les overlays).")
+            if s.overlays.get("media") is True and isinstance(s.media, str) and not s.media:
+                c.add(WARNING, sl, "le bandeau média est activé mais la scène n'a pas de média.")
         if isinstance(s.name, str):
             if not s.name.strip():
                 c.add(ERROR, sl, "nom de scène vide.")
             elif s.name in scene_names:
-                c.add(ERROR, sl, "nom de scène en double.")
+                c.add(WARNING, sl, "nom de scène en double (l'identifiant reste unique).")
             scene_names.append(s.name)
         if isinstance(s.view, str) and s.view not in phase.views:
             c.add(ERROR, sl, f"la vue « {s.view} » n'existe pas.")
@@ -229,7 +260,7 @@ def validate_phase(phase: Phase, pid: str = "phase", stream_name: str | None = N
             if not s.prompteur.lower().endswith(".txt"):
                 c.add(WARNING, sl, "le fichier de prompteur devrait être un .txt.")
             if prompteurs is not None and s.prompteur not in prompteurs:
-                c.add(WARNING, sl, f"fichier de prompteur « {s.prompteur} » absent du projet.")
+                c.add(ERROR, sl, f"fichier de prompteur « {s.prompteur} » absent du projet.")
         if isinstance(s.view, str) and isinstance(s.media, str) and s.view in phase.views:
             if s.media and "media" not in s.view and s.view.endswith("_only"):
                 c.add(INFO, sl, f"un média est associé mais la vue « {s.view} » semble "
@@ -238,6 +269,10 @@ def validate_phase(phase: Phase, pid: str = "phase", stream_name: str | None = N
             c.add(INFO, sl, f"champ inconnu « {k} » conservé.")
 
     for k in phase.extras:
+        if k == "name":                      # titre de la phase (V2, facultatif)
+            if not isinstance(phase.extras[k], str):
+                c.add(ERROR, loc, "name doit être une chaîne.")
+            continue
         c.add(INFO, loc, f"champ inconnu « {k} » conservé.")
     return c.issues
 

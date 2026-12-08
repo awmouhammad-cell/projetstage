@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import copy
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QSplitter, 
-                               QWidget)
+from PySide6.QtCore import QRegularExpression, Qt
+from PySide6.QtGui import QRegularExpressionValidator
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGridLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QSplitter, QWidget)
 
-from ...core.model import Scene
+from ...core import constants as C
+from ...core.model import Scene, default_overlays, unique_scene_id
 from ...core.paths import unique_name
 from .. import icons, theme
 from ..widgets.common import BasePage, Card, button, confirm, muted, tool_button
 
 NONE_MEDIA = "(aucun média)"
 NONE_PROMPT = "(aucun prompteur)"
+OVERLAY_LABELS = {"intervenant": "Intervenant", "sujet": "Sujet", "media": "Média",
+                  "direct": "Direct", "horloge": "Horloge", "logo": "Logo"}
 
 
 class ScenesPage(BasePage):
@@ -23,8 +27,9 @@ class ScenesPage(BasePage):
 
     def __init__(self, controller):
         super().__init__(controller, "Scènes",
-                         "Chaque scène associe une vue SuperSource, un média, un thème et un "
-                         "prompteur.", scroll=False)
+                         "Chaque scène a un identifiant unique et définit sa vue SuperSource, "
+                         "son média, son thème, son prompteur et les overlays visibles.",
+                         scroll=False)
         split = QSplitter(Qt.Horizontal)
         left = Card()
         tools = QHBoxLayout()
@@ -61,6 +66,12 @@ class ScenesPage(BasePage):
         form.setLabelAlignment(Qt.AlignRight)
         form.setHorizontalSpacing(14)
         form.setVerticalSpacing(12)
+        self.sid = QLineEdit()
+        self.sid.setValidator(QRegularExpressionValidator(QRegularExpression(r"[A-Za-z0-9_-]{1,64}")))
+        self.sid.setToolTip("Identifiant utilisé par Companion : api.php?action=scene_set&scene=<id>")
+        self.sid.editingFinished.connect(self._set_id)
+        form.addRow("Identifiant", self.sid)
+
         self.name = QLineEdit()
         self.name.editingFinished.connect(self._rename)
         form.addRow("Nom", self.name)
@@ -101,6 +112,16 @@ class ScenesPage(BasePage):
         b_p.clicked.connect(lambda: self.c.navigate.emit("prompteur"))
         prow.addWidget(b_p)
         form.addRow("Prompteur", prow)
+
+        grid = QGridLayout()
+        self.ov_boxes: dict[str, QCheckBox] = {}
+        for i, key in enumerate(C.OVERLAY_KEYS):
+            cb = QCheckBox(OVERLAY_LABELS[key])
+            cb.setObjectName(f"overlay_{key}")
+            cb.toggled.connect(lambda on, k=key: self._set_overlay(k, on))
+            self.ov_boxes[key] = cb
+            grid.addWidget(cb, i // 3, i % 3)
+        form.addRow("Overlays visibles", grid)
         right.lay.addWidget(self.form)
         self.warn = QLabel()
         self.warn.setWordWrap(True)
@@ -136,7 +157,7 @@ class ScenesPage(BasePage):
         self.list.clear()
         for i, s in enumerate(ph.scenes):
             bad = self._problems(s)
-            details = f"{s.view} · {s.media or 'sans média'} · {s.theme}"
+            details = f"{s.id} · {s.view} · {s.media or 'sans média'} · {s.theme}"
             it = QListWidgetItem(icons.icon("alert" if bad else "scenes",
                                             theme.DANGER if bad else theme.TEXT),
                                  f"{i + 1}. {s.name}\n{details}")
@@ -179,7 +200,13 @@ class ScenesPage(BasePage):
             self.warn.clear()
             return
         self.title.setText(f"Scène {r + 1} / {n}")
+        self.sid.setText(str(s.id))
         self.name.setText(str(s.name))
+        ov = s.overlays if isinstance(s.overlays, dict) else {}
+        for k, cb in self.ov_boxes.items():
+            cb.blockSignals(True)
+            cb.setChecked(ov.get(k) is True)
+            cb.blockSignals(False)
         self._fill(self.view, ph.view_names(), s.view, None)
         self._fill(self.media, ph.media_names(), s.media, NONE_MEDIA)
         self._fill(self.theme, ph.theme_names(), s.theme, None)
@@ -192,6 +219,29 @@ class ScenesPage(BasePage):
         if s is None or value is None or getattr(s, field) == value:
             return
         self.mutate(f"Scène : {field}", lambda: setattr(s, field, value))
+        self.refresh()
+
+    def _set_id(self) -> None:
+        s, ph = self.current(), self.c.phase
+        new = self.sid.text().strip()
+        if not s or new == s.id:
+            return
+        if not C.SCENE_ID_REGEX.match(new) or new in [x.id for x in ph.scenes if x is not s]:
+            self.c.message.emit("warning", "Identifiant vide, invalide ou déjà utilisé.")
+            self.sid.setText(str(s.id))
+            return
+        self.mutate("Identifiant de la scène", lambda: setattr(s, "id", new))
+        self.refresh()
+
+    def _set_overlay(self, key: str, on: bool) -> None:
+        s = self.current()
+        if s is None:
+            return
+        ov = dict(s.overlays) if isinstance(s.overlays, dict) else default_overlays(s.media)
+        if ov.get(key) is on:
+            return
+        ov[key] = on
+        self.mutate(f"Overlay {key}", lambda: setattr(s, "overlays", ov))
         self.refresh()
 
     def _rename(self) -> None:
@@ -212,9 +262,10 @@ class ScenesPage(BasePage):
         n = len(ph.scenes) + 1
         while f"scène {n}" in names:
             n += 1
-        scene = Scene(name=f"scène {n}",
+        scene = Scene(id=ph.new_scene_id(), name=f"scène {n}",
                       view=next(iter(ph.views), ""), media="",
-                      theme=(ph.theme_names() or [""])[0], prompteur="")
+                      theme=(ph.theme_names() or [""])[0], prompteur="",
+                      overlays=default_overlays(""))
         self.mutate("Ajouter une scène", lambda: ph.scenes.append(scene))
         self.refresh()
         self.list.setCurrentRow(len(ph.scenes) - 1)
@@ -227,6 +278,7 @@ class ScenesPage(BasePage):
             return
         dup = copy.deepcopy(s)
         dup.name = unique_name(f"{s.name} (copie)", [x.name for x in ph.scenes], " ")
+        dup.id = unique_scene_id(f"{s.id}_copie", {x.id for x in ph.scenes})
         idx = ph.scenes.index(s) + 1
         self.mutate("Dupliquer la scène", lambda: ph.scenes.insert(idx, dup))
         self.refresh()

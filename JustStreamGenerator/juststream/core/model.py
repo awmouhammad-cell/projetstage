@@ -73,6 +73,8 @@ class Box:
     crop_right: Any = 0
     extras: dict = field(default_factory=dict)
     key_order: list = field(default_factory=list)
+    # hors JSON : propriétés absentes à l'import, complétées par défaut
+    filled: list = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict) -> "Box":
@@ -80,7 +82,8 @@ class Box:
             data = {}
         extras, order = _split(data, C.BOX_FIELDS)
         kwargs = {k: copy.deepcopy(data[k]) for k in C.BOX_FIELDS if k in data}
-        return cls(**kwargs, extras=extras, key_order=order)
+        filled = [k for k in C.BOX_FIELDS if k not in data] if data else []
+        return cls(**kwargs, extras=extras, key_order=order, filled=filled)
 
     def to_dict(self) -> dict:
         known = {k: getattr(self, k) for k in C.BOX_FIELDS}
@@ -114,6 +117,9 @@ class View:
         raw_boxes = None
         if isinstance(raw, list):
             boxes = [Box.from_dict(b) for b in raw]
+            for i, b in enumerate(boxes):                  # numéro absent : sa position
+                if "box" in b.filled:
+                    b.box = i + 1
         else:
             raw_boxes = copy.deepcopy(raw)
         view = cls(
@@ -156,14 +162,29 @@ class View:
 # ---------------------------------------------------------------------------
 # Intervenant / médias / scènes
 # ---------------------------------------------------------------------------
-SPEAKER_FIELDS = ("name", "bgccolor", "box")
+SPEAKER_FIELDS = ("name", "function", "bgccolor", "box")
 MEDIA_FIELDS = ("name", "path", "legend", "page", "focus_top")
-SCENE_FIELDS = ("name", "view", "media", "theme", "prompteur")
+SCENE_FIELDS = ("id", "name", "view", "media", "theme", "prompteur", "overlays")
+
+
+def default_overlays(media: Any = "") -> dict:
+    """Overlays d'une scène sans bloc "overlays" (fichier V1) : tous visibles,
+    sauf le bandeau média si la scène n'a pas de média. Même règle que l'API."""
+    out = {k: True for k in C.OVERLAY_KEYS}
+    out["media"] = bool(media)
+    return out
+
+
+def _insert_after(order: list, key: str, after: str) -> None:
+    if key in order:
+        return
+    order.insert(order.index(after) + 1 if after in order else 0, key)
 
 
 @dataclass
 class Speaker:
     name: Any = ""
+    function: Any = ""
     bgccolor: Any = "336699"
     box: Any = 1
     extras: dict = field(default_factory=dict)
@@ -175,6 +196,7 @@ class Speaker:
             data = {}
         extras, order = _split(data, SPEAKER_FIELDS)
         kwargs = {k: copy.deepcopy(data[k]) for k in SPEAKER_FIELDS if k in data}
+        _insert_after(order, "function", "name")          # V1 -> V2
         return cls(**kwargs, extras=extras, key_order=order)
 
     def to_dict(self) -> dict:
@@ -223,11 +245,13 @@ class Media:
 
 @dataclass
 class Scene:
+    id: Any = ""
     name: Any = ""
     view: Any = ""
     media: Any = ""
     theme: Any = ""
     prompteur: Any = ""
+    overlays: Any = field(default_factory=default_overlays)
     extras: dict = field(default_factory=dict)
     key_order: list = field(default_factory=list)
 
@@ -237,6 +261,15 @@ class Scene:
             data = {}
         extras, order = _split(data, SCENE_FIELDS)
         kwargs = {k: copy.deepcopy(data[k]) for k in SCENE_FIELDS if k in data}
+        if "overlays" not in data:                         # V1 -> V2
+            kwargs["overlays"] = default_overlays(data.get("media", ""))
+            order.append("overlays")
+        elif isinstance(kwargs["overlays"], dict) and any(k not in kwargs["overlays"]
+                                                          for k in C.OVERLAY_KEYS):
+            # complète les clés manquantes sans toucher aux valeurs présentes
+            kwargs["overlays"] = {**default_overlays(data.get("media", "")), **kwargs["overlays"]}
+        if "id" not in data:
+            order.insert(0, "id")
         return cls(**kwargs, extras=extras, key_order=order)
 
     def to_dict(self) -> dict:
@@ -247,11 +280,22 @@ class Scene:
 # ---------------------------------------------------------------------------
 # Phase
 # ---------------------------------------------------------------------------
-PHASE_KNOWN = ("template", "media", "scenes", "views", "themes")
+PHASE_KNOWN = ("version", "template", "media", "scenes", "views", "themes")
+
+
+def unique_scene_id(wanted: str, taken) -> str:
+    """Identifiant de scène valide et unique (scene_01, scene_02...)."""
+    base = re.sub(r"[^A-Za-z0-9_-]+", "_", str(wanted or "")).strip("_")[:56] or "scene"
+    cand, n = base, 2
+    while cand in taken:
+        cand = f"{base}_{n}"
+        n += 1
+    return cand
 
 
 @dataclass
 class Phase:
+    version: Any = C.FORMAT_VERSION
     template: Any = C.DEFAULT_TEMPLATE
     speakers: dict = field(default_factory=dict)      # "intv1" -> Speaker
     media: list = field(default_factory=list)          # list[Media]
@@ -262,6 +306,9 @@ class Phase:
     key_order: list = field(default_factory=list)
     # Valeurs brutes conservées quand le type n'est pas celui attendu
     raw: dict = field(default_factory=dict)
+    # --- hors JSON : version lue à l'import et notes de migration V1 -> V2
+    source_version: Any = C.FORMAT_VERSION
+    migration_notes: list = field(default_factory=list)
 
     # -------------------------------------------------------------- import
     @classmethod
@@ -274,6 +321,11 @@ class Phase:
         phase.template = copy.deepcopy(data.get("template", C.DEFAULT_TEMPLATE))
         if "template" not in data:
             phase.key_order.insert(0, "template")
+        # Version : un fichier sans "version" est V1 et sera exporté en V2.
+        phase.source_version = data.get("version", "1")
+        phase.version = C.FORMAT_VERSION
+        if "version" not in data:
+            phase.key_order.insert(0, "version")
         for key in speaker_keys:
             phase.speakers[key] = Speaker.from_dict(data[key])
 
@@ -295,11 +347,32 @@ class Phase:
         phase.themes = copy.deepcopy(themes) if isinstance(themes, list) else []
         if not isinstance(themes, list):
             phase.raw["themes"] = copy.deepcopy(themes)
+        phase.migration_notes = phase.ensure_scene_ids()
         return phase
+
+    def ensure_scene_ids(self) -> list[str]:
+        """Migration V1 -> V2 : donne à chaque scène un identifiant unique.
+        Même règle que l'API (scene_01, scene_02... d'après la position) pour
+        que Companion garde les mêmes identifiants avant et après migration."""
+        notes = []
+        valid = [s.id for s in self.scenes if isinstance(s.id, str) and C.SCENE_ID_REGEX.match(s.id)]
+        taken: set[str] = set()
+        for i, s in enumerate(self.scenes):
+            if isinstance(s.id, str) and C.SCENE_ID_REGEX.match(s.id) and valid.count(s.id) == 1:
+                taken.add(s.id)
+                continue
+            new = unique_scene_id(f"scene_{i + 1:02d}", taken | set(valid))
+            notes.append(f"scène {i + 1} : identifiant « {new} » attribué")
+            s.id = new
+            taken.add(new)
+        return notes
+
+    def new_scene_id(self) -> str:
+        return unique_scene_id(f"scene_{len(self.scenes) + 1:02d}", {s.id for s in self.scenes})
 
     # -------------------------------------------------------------- export
     def to_dict(self) -> dict:
-        known: dict[str, Any] = {"template": self.template}
+        known: dict[str, Any] = {"version": self.version, "template": self.template}
         for key, speaker in self.speakers.items():
             known[key] = speaker.to_dict()
         known["media"] = self.raw.get("media", [m.to_dict() for m in self.media])

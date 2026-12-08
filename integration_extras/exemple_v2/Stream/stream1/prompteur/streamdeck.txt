@@ -1,0 +1,2 @@
+Le Stream Deck pilote Companion.
+Chaque bouton envoie un appel HTTP.

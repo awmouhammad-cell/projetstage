@@ -10,7 +10,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from conftest import REFERENCE  # noqa: E402
+from conftest import REFERENCE, strip_v2  # noqa: E402
 from test_core import MINI_PDF  # noqa: E402
 
 
@@ -70,7 +70,9 @@ def test_all_pages_with_reference(app, window):
         window.go(key)
         pump(app)
     wait_json_panel(app, window)
-    assert window.json_panel.current_text() == REFERENCE.read_text(encoding="utf-8")
+    # V1 importé : affiché au format V2 (migration), sans rien perdre
+    shown = json.loads(window.json_panel.current_text())
+    assert shown["version"] == "2.0" and strip_v2(shown) == json.loads(REFERENCE.read_text(encoding="utf-8"))
     assert "valide" in window.json_panel.summary.text()
 
 
@@ -187,4 +189,34 @@ def test_view_rename_updates_scenes(app, window):
     ph = c.phase
     n = c.mutate("rename", lambda: ph.rename_view("intv1_only", "solo"))
     assert n == 1 and ph.scenes[1].view == "solo"
+    assert not any(i.severity == "error" for i in c.validate())
+
+
+def test_v2_scene_id_overlays_and_speaker_function(app, window):
+    c = window.c
+    c.new_project("v2ui")
+    window.go("scenes")
+    pump(app)
+    sc = window.pages["scenes"]
+    sc._add()
+    s = c.phase.scenes[-1]
+    assert s.id == "scene_02" and s.overlays["media"] is False
+    sc.sid.setText("bad id!")                       # refusé par le validateur de saisie
+    sc.sid.setText("intro")
+    sc._set_id()
+    assert s.id == "intro"
+    sc.ov_boxes["horloge"].setChecked(False)
+    assert s.overlays["horloge"] is False
+    sc._duplicate()
+    assert c.phase.scenes[-1].id == "intro_copie"
+    window.go("speaker")
+    pump(app)
+    sp = window.pages["speaker"]
+    sp.function.setText("Présentateur")
+    sp._function("Présentateur")
+    wait_json_panel(app, window)
+    d = json.loads(window.json_panel.current_text())
+    assert d["version"] == "2.0" and d["intv1"]["function"] == "Présentateur"
+    assert [x["id"] for x in d["scenes"]] == ["scene_01", "intro", "intro_copie"]
+    assert d["scenes"][1]["overlays"]["horloge"] is False
     assert not any(i.severity == "error" for i in c.validate())

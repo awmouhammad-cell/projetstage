@@ -3,7 +3,7 @@ name: Compiler JustStream Generator (.exe)
 on:
   push:
     branches: [main]
-    paths: ["JustStreamGenerator/**", ".github/workflows/build-exe.yml"]
+    paths: ["JustStreamGenerator/**", ".github/workflows/build-exe.yml", ".gitattributes"]
     tags: ["v*"]
   workflow_dispatch:
 

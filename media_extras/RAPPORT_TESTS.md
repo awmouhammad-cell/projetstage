@@ -23,7 +23,7 @@ production n'a été utilisé.
 
 | Suite | Configuration | Résultat |
 |---|---|---|
-| `test_media_api.py` (API du module) | PHP 8.3 avec curl | **58 / 58** |
+| `test_media_api.py` (API du module) | PHP 8.3 avec curl | **59 / 59** (focus_top désactivé par défaut : +1 test) |
 | `test_media_api.py` | `php -n` : aucune extension, ni curl (repli `file_get_contents`) | **58 / 58** |
 | `test_media_api.py` | API principale **V2** (branche `v2`) à la place de l'API d'origine | **58 / 58** |
 | `test_media_browser.js` (lecteur OBS) | PHP 8.3, lancé 3 fois | **19 / 19** à chaque fois |

@@ -140,7 +140,7 @@ def http(method, url, headers=None, data=None) -> Resp:
 
 
 if __name__ == "__main__" and len(sys.argv) >= 3 and sys.argv[1] == "serve":
-    st = Stack(Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "")
+    st = Stack(Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "$CFG['focus_top_format'] = 'xywh';")
     print(json.dumps({"api": st.api_url, "media": st.media_base, "root": str(st.root),
                       "state_dir": str(st.state_dir), "has_video": st.has_video}), flush=True)
     try:

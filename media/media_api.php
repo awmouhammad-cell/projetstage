@@ -62,7 +62,7 @@ $CFG = [
     //   'xywh'      : [x, y, largeur, hauteur]
     //   'x1y1x2y2'  : [gauche, haut, droite, bas]
     //   'off'       : ignoré
-    'focus_top_format' => 'xywh',
+    'focus_top_format' => 'off',
 
     // Affichage
     'poll_ms' => 300,

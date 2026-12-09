@@ -49,30 +49,27 @@ images. Il remplace l'ouverture des médias par commandes Shell sur le PC Window
 
 | Type | Extensions | Rendu |
 |---|---|---|
-| PDF | `pdf` | PDF.js 4.10 hébergé dans `vendor/pdfjs/`. La page du JSON est ouverte et `focus_top` est appliqué. Pages, zoom et déplacements fonctionnent. Le rendu est net à chaque niveau de zoom. |
+| PDF | `pdf` | PDF.js 4.10 hébergé dans `vendor/pdfjs/`. La page du JSON est ouverte, affichée en entier. Pages, zoom et déplacements fonctionnent. Le rendu est net à chaque niveau de zoom. |
 | Images | `png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp` | Proportions respectées. Zoom et déplacements possibles. |
 | Vidéos | `mp4`, `m4v`, `webm`, `mov`, `mkv`, `ogv` | Lecteur HTML5 avec le son. Play, Pause, Stop et Restart. Après un rechargement de la source, la lecture reprend à la bonne position. |
 | Autres | `avi`, `wmv`, `flv`, `doc(x)`, `xls(x)`, `ppt(x)`, `txt` | Non affichables par un navigateur. Run Media répond 415 et n'affiche rien. Utilisez l'ancien système Shell pour ces fichiers. |
 
 Dans OBS, `mp4` et `mov` fonctionnent en H.264 et AAC. `mkv` dépend des codecs du fichier.
 
-### `focus_top` — à confirmer
+### `focus_top` — désactivé par défaut
 
-Aucun code du projet n'utilise `focus_top` aujourd'hui : son sens n'est documenté nulle part.
+Aucun code du projet n'utilise `focus_top` : son sens n'est documenté nulle part.
+Lors du premier essai sur le matériel, l'appliquer agrandissait fortement un coin du
+média à chaque Run Media. Il est donc **ignoré par défaut** (`'focus_top_format' => 'off'`) :
+le média s'affiche toujours en entier, puis Zoom et déplacements depuis Companion.
 
-Interprétation choisie :
+Pour l'activer, réglez `focus_top_format` :
 
-- c'est un rectangle `[x, y, largeur, hauteur]` ;
-- les unités sont des points PDF (1/72 de pouce), ou des pixels pour une image ;
-- l'origine est en haut à gauche de la page.
+- `xywh` : rectangle `[x, y, largeur, hauteur]`, en points PDF (1/72 de pouce) ou en
+  pixels pour une image, origine en haut à gauche, agrandi au maximum à l'écran ;
+- `x1y1x2y2` : rectangle `[gauche, haut, droite, bas]`, mêmes unités.
 
-Ce rectangle est agrandi au maximum à l'écran sur la page indiquée par `page`.
-`[0, 0, 0, 0]` signifie aucun cadrage : la page entière est affichée.
-
-Si votre ancien système l'interprétait autrement, changez `focus_top_format` :
-
-- `x1y1x2y2` : [gauche, haut, droite, bas] ;
-- `off` : ignoré.
+`[0, 0, 0, 0]` signifie toujours aucun cadrage.
 
 ### Sécurité des fichiers (`media_api.php?action=file`)
 
@@ -276,7 +273,7 @@ ces requêtes sont à saisir par vous.
 | `unc_roots` | `\\10.1.1.94\Stream`, `Z:\Stream` | Préfixes des chemins du JSON |
 | `on_selection_change` | `keep` | Valeurs possibles : `keep`, `follow`, `hide` |
 | `require_in_phase` | `false` | Refuser un fichier absent de `media[]` de la phase |
-| `focus_top_format` | `xywh` | Valeurs possibles : `xywh`, `x1y1x2y2`, `off` |
+| `focus_top_format` | `off` | Valeurs possibles : `xywh`, `x1y1x2y2`, `off` |
 | `poll_ms` | `300` | Délai de réaction du lecteur |
 | `fade_ms` | `250` | Durée des fondus d'apparition et de disparition |
 | `letterbox` | `#000000` | Couleur autour du média (`transparent` possible) |
@@ -292,7 +289,7 @@ ces requêtes sont à saisir par vous.
 
 ## 7. Limitations connues
 
-- **`focus_top`** : son sens d'origine n'est pas connu (voir § 1). Il est à confirmer.
+- **`focus_top`** : son sens d'origine n'est pas connu (voir § 1). Il est ignoré par défaut.
 - **Formats** :
   - `avi`, `wmv`, `flv` et les documents Office ne sont pas lisibles dans OBS ;
   - un `mkv` ou un `mov` dont le codec n'est pas H.264/VP8/VP9 ne s'affichera pas.

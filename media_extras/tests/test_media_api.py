@@ -18,9 +18,12 @@ from stack import Stack, http
 SPECIAL = "Mon fichier (été) #1 & co+%.pdf"
 
 
+XYWH = "$CFG['focus_top_format'] = 'xywh';"     # cadrage focus_top activé (désactivé par défaut)
+
+
 @pytest.fixture
 def stack(tmp_path):
-    st = Stack(tmp_path)
+    st = Stack(tmp_path, XYWH)
     yield st
     problems = st.php_problems()
     st.close()
@@ -488,6 +491,16 @@ def test_text_fields_for_companion(stack):
     assert http("GET", m_url(stack, "media_get_state", format="text", field="inconnu")).status == 400
     r = post(stack, "media_kill", format="text")
     assert r.status == 200 and r.headers["Content-Type"].startswith("text/plain")
+
+
+def test_focus_top_ignored_by_default(tmp_path):
+    st = make_stack(tmp_path, "")
+    try:
+        post(st, "media_run")
+        sh = state(st)["shown"]
+        assert sh["focus"] is None and sh["page"] == 2              # média entier, page du JSON
+    finally:
+        st.close()
 
 
 @pytest.mark.parametrize("fmt,expected", [("x1y1x2y2", {"x": 0, "y": 0, "w": 300, "h": 400}), ("off", None)])

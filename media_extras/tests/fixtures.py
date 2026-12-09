@@ -103,6 +103,7 @@ def build(base: Path) -> Path:
         d.mkdir(parents=True)
     make_pdf(m1 / "doc.pdf", PAGE_TL)
     make_pdf(m1 / SPECIAL, [PAGE_TL[2]])
+    make_pdf(m1 / "zz_manuel.pdf", [PAGE_TL[i % 3] for i in range(1500)])   # gros document (1500 pages)
     make_image(m1 / "photo.png", (1600, 900), "PNG")
     make_image(m1 / "portrait.jpg", (600, 1200), "JPEG")
     make_image(m1 / "image.webp", (800, 800), "WEBP")

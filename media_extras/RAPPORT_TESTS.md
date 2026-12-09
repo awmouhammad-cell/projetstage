@@ -26,7 +26,7 @@ production n'a été utilisé.
 | `test_media_api.py` (API du module) | PHP 8.3 avec curl | **59 / 59** (focus_top désactivé par défaut : +1 test) |
 | `test_media_api.py` | `php -n` : aucune extension, ni curl (repli `file_get_contents`) | **58 / 58** |
 | `test_media_api.py` | API principale **V2** (branche `v2`) à la place de l'API d'origine | **58 / 58** |
-| `test_media_browser.js` (lecteur OBS) | PHP 8.3, lancé 3 fois | **19 / 19** à chaque fois |
+| `test_media_browser.js` (lecteur OBS) | PHP 8.3 | **20 / 20** (dont un PDF de 1500 pages) |
 | `test_media_browser.js` | `php -n` | **19 / 19** |
 | `test_media_browser.js` | API principale V2 | **19 / 19** |
 | Non-régression, overlays | API 38, navigateur 22 | **60 / 60** |

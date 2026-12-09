@@ -145,14 +145,20 @@
    * (page et focus_top du JSON). Chaque étape est bornée : un appui inutile (déjà au
    * bord, déjà à la dernière page) ne s'accumule pas.
    */
-  function replay(ops) {
+  /** Page atteinte après le journal, et position de la dernière commande qui l'a changée. */
+  function targetPage(ops) {
     var count = cur.kind === "pdf" ? cur.pageCount : 1;
     var first = Math.min(Math.max(cur.info.page || 1, 1), count);
-    var page = first, start = 0, i;
-    for (i = 0; i < ops.length; i++) {
+    var page = first, start = 0;
+    for (var i = 0; i < ops.length; i++) {
       var np = ops[i] === "n" ? Math.min(page + 1, count) : ops[i] === "p" ? Math.max(page - 1, 1) : page;
       if (np !== page) { page = np; start = i + 1; }
     }
+    return { page: page, start: start, first: first };
+  }
+
+  function replay(ops) {
+    var t = targetPage(ops), page = t.page, start = t.start, first = t.first, i;
     var sz = sizeOf(page);
     if (!sz) return null;
     var w = sz[0], h = sz[1];
@@ -181,8 +187,23 @@
   /* ------------------------------------------------------------------ rendu */
   function applyView(animate) {
     if (!cur || !cur.ready) return;
-    var v = replay(S && S.ops ? S.ops : []);
-    if (!v) return;
+    var ops = S && S.ops ? S.ops : [];
+    var v = replay(ops);
+    if (!v) {
+      // PDF : seules les dimensions de la page affichée sont lues (document de 1000+ pages)
+      if (cur.kind === "pdf") {
+        var c = cur, pn = targetPage(ops).page;
+        if (c.pending === pn) return;
+        c.pending = pn;
+        c.doc.getPage(pn).then(function (pg) {
+          var vp = pg.getViewport({ scale: 1 });
+          c.sizes[pn - 1] = { w: vp.width, h: vp.height };
+          c.pending = 0;
+          if (c === cur) applyView(animate);
+        }, function (e) { c.pending = 0; log("page " + pn + " : " + e); });
+      }
+      return;
+    }
     var changed = !view || v.page !== view.page || Math.abs(v.z - view.z) > 1e-6 ||
       Math.abs(v.cx - view.cx) > 1e-6 || Math.abs(v.cy - view.cy) > 1e-6 || cur.lastW !== vw() || cur.lastH !== vh();
     view = v; M.view = v; M.page = v.page;
@@ -284,16 +305,8 @@
       getDoc(info.url).then(function (doc) {
         if (c !== cur) return;
         c.doc = doc; c.pageCount = doc.numPages; M.pageCount = doc.numPages;
-        // dimensions de toutes les pages (rotation comprise), sans les dessiner
-        var all = [];
-        for (var i = 1; i <= doc.numPages; i++) all.push(doc.getPage(i).then(function (pg) {
-          var vp = pg.getViewport({ scale: 1 });
-          return { w: vp.width, h: vp.height };
-        }));
-        return Promise.all(all);
-      }).then(function (sizes) {
-        if (c !== cur || !sizes) return;
-        c.sizes = sizes; c.ready = true; M.ready = true;
+        c.sizes = [];                                  // dimensions lues page par page, à la demande
+        c.ready = true; M.ready = true;
         applyView(false);
       }).catch(fail);
     } else if (info.kind === "image") {

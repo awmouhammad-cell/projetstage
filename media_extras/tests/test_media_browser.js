@@ -307,6 +307,23 @@ async function test(name, fn) {
     await post("media_kill");
   });
 
+  await test("PDF de 1500 pages : ouvert rapidement, seules les pages affichées sont lues", async () => {
+    await select("zz_manuel.pdf");
+    const t0 = Date.now();
+    await post("media_run");
+    await until((m) => m.visible && m.renders > 0 && m.pageCount === 1500, "gros PDF affiché", 5000);
+    const ms = Date.now() - t0;
+    assert.ok(ms < 3000, "ouverture en " + ms + " ms");
+    await settle();
+    expectPx(await shot(), [[700, 270, PAGE_TL[0], "page 1"]]);
+    let r = (await M()).renders;
+    await post("media_page_next");
+    await until((m) => m.page === 2, "page 2"); await renderedSince(r); await settle();
+    expectPx(await shot(), [[700, 270, PAGE_TL[1], "page 2"]]);
+    await post("media_kill");
+    await hidden();
+  });
+
   await test("aucune erreur JavaScript (hors PDF volontairement abîmé)", async () => {
     const real = consoleErrors.filter((e) => !/abime|Invalid PDF|ceci n|404|415/.test(e));
     assert.deepStrictEqual(real, []);

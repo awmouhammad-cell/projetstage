@@ -33,9 +33,9 @@ $CFG = [
     'stream_root' => getenv('JUSTSTREAM_MEDIA_ROOT') ?: '/home/juststream/Stream',
 
     // Adresse de l'API principale existante, vue depuis le Raspberry Pi lui-même.
-    // Exemple : 'http://127.0.0.1/api.php' si api.php est à la racine du site web.
+    // Ici : l'API « Preset Stream » (http://10.1.1.94/preset-stream/api.php), appelée depuis le Pi lui-même.
     // Vérifiez avec media_api.php?action=diagnostic.
-    'api_url' => getenv('JUSTSTREAM_MEDIA_API') ?: 'http://127.0.0.1/api.php',
+    'api_url' => getenv('JUSTSTREAM_MEDIA_API') ?: 'http://127.0.0.1/preset-stream/api.php',
     'api_timeout' => 2.0,          // secondes par appel
     'api_refresh_s' => 5,          // l'API est relue au moins toutes les N secondes
 

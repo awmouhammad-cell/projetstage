@@ -142,7 +142,7 @@ Le module crée lui-même `data/media_state.json`, `data/selection_cache.json` e
    afficher le nom du stream actif :
 
    ```bash
-   curl 'http://127.0.0.1/api.php?action=stream_get_current'
+   curl 'http://127.0.0.1/preset-stream/api.php?action=stream_get_current'
    ```
 
    Si `api.php` est dans un sous-dossier, adaptez le chemin, par exemple
@@ -207,8 +207,8 @@ L'adresse de base est `http://10.1.1.94/media/media_api.php`.
 |---|---|---|
 | Run Media | POST | `http://10.1.1.94/media/media_api.php?action=media_run` |
 | Kill Media | POST | `http://10.1.1.94/media/media_api.php?action=media_kill` |
-| Next Media | GET (**inchangé**) | `http://<API>/api.php?action=media_get_next` |
-| Previous Media | GET (**inchangé**) | `http://<API>/api.php?action=media_get_previous` |
+| Next Media | GET (**inchangé**) | `http://10.1.1.94/preset-stream/api.php?action=media_get_next` |
+| Previous Media | GET (**inchangé**) | `http://10.1.1.94/preset-stream/api.php?action=media_get_previous` |
 | Blank (bascule) | POST | `http://10.1.1.94/media/media_api.php?action=media_blank` |
 | Blank on / off | POST | `…?action=media_blank_on`, `…?action=media_blank_off` |
 | Next Page | POST | `http://10.1.1.94/media/media_api.php?action=media_page_next` |
@@ -271,7 +271,7 @@ ces requêtes sont à saisir par vous.
 | Réglage | Défaut | Rôle |
 |---|---|---|
 | `stream_root` | `/home/juststream/Stream` | Dossier des streams (lecture seule) |
-| `api_url` | `http://127.0.0.1/api.php` | API principale vue depuis le Pi |
+| `api_url` | `http://127.0.0.1/preset-stream/api.php` | API principale vue depuis le Pi |
 | `api_refresh_s` | `5` | Relecture minimale de l'API |
 | `unc_roots` | `\\10.1.1.94\Stream`, `Z:\Stream` | Préfixes des chemins du JSON |
 | `on_selection_change` | `keep` | Valeurs possibles : `keep`, `follow`, `hide` |

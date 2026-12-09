@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>JUSTSTREAM_MEDIA</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  JustStream — lecteur de médias pour OBS (source navigateur « JUSTSTREAM_MEDIA », 1920 × 1080).
+
+  Affiche le média lancé par « Run Media » (media_api.php?action=media_run), c'est-à-dire
+  le média courant de l'API principale au moment du lancement. Aucun bouton, aucun texte :
+  fond transparent quand rien n'est affiché. PDF (PDF.js local), vidéos HTML5, images.
+
+  Paramètres d'URL facultatifs :
+    ?api=media_api.php   adresse de l'API du module (par défaut : à côté de cette page)
+    ?debug=1             affiche un petit bandeau de diagnostic (JAMAIS à l'antenne)
+-->
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  body { -webkit-user-select: none; user-select: none; cursor: none; }
+  #stage { position: fixed; inset: 0; overflow: hidden; opacity: 0; transition: opacity 250ms ease; background: transparent; }
+  #stage.on { opacity: 1; }
+  .layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: none; will-change: transform; }
+  .layer.shown { display: block; }
+  .pdfwrap { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; display: none; }
+  .pdfwrap.shown { display: block; }
+  .pdfwrap canvas { position: absolute; }
+  video, img { max-width: none; max-height: none; }
+  #debug { position: fixed; left: 8px; bottom: 8px; font: 13px/1.35 monospace; color: #fff; background: rgba(0,0,0,.7);
+           padding: 6px 9px; border-radius: 4px; white-space: pre; display: none; z-index: 9; max-width: 90vw; overflow: hidden; }
+</style>
+</head>
+<body>
+<div id="stage" aria-hidden="true">
+  <div class="pdfwrap" id="pdfA"><canvas></canvas></div>
+  <div class="pdfwrap" id="pdfB"><canvas></canvas></div>
+  <img class="layer" id="img" alt="" decoding="async">
+  <video class="layer" id="vid" playsinline preload="auto"></video>
+</div>
+<div id="debug"></div>
+<script>
+(function () {
+  "use strict";
+
+  var params = new URLSearchParams(location.search);
+  var API = params.get("api") || "media_api.php";
+  var DEBUG = params.get("debug") === "1";
+  var PDFJS_DIR = new URL("vendor/pdfjs/", location.href).href;
+
+  var stage = document.getElementById("stage");
+  var img = document.getElementById("img");
+  var vid = document.getElementById("vid");
+  var wraps = [document.getElementById("pdfA"), document.getElementById("pdfB")];
+  var dbg = document.getElementById("debug");
+
+  /* ------------------------------------------------------------------ état local */
+  var S = null;                 // dernière réponse de l'API
+  var D = { poll_ms: 300, fade_ms: 250, letterbox: "#000000", zoom_step: 1.25, zoom_max: 8, pan_step: 0.1, video_end: "hold" };
+  var cur = null;               // média chargé : {key, kind, url, info, ready, w, h, doc, pageCount, sizes}
+  var view = null;              // {page, z, cx, cy}
+  var lastOpsKey = "";
+  var front = 0;                // tampon PDF affiché
+  var renderBusy = false, renderWanted = false, renderTask = null;
+  var preloadKey = "";
+  var docCache = new Map();     // url -> Promise<PDFDocumentProxy>
+  var pdfjs = null;
+  var lastVideo = { token: -1, playing: null };
+  var failures = 0;
+
+  var M = window.__media = { state: null, view: null, ready: false, kind: null, page: 0, pageCount: 0,
+                             renders: 0, loads: 0, errors: [], key: "" };
+
+  function log(msg) {
+    M.errors.push(String(msg));
+    if (M.errors.length > 30) M.errors.shift();
+    if (window.console) console.warn("[juststream media]", msg);
+  }
+
+  /* ------------------------------------------------------------------ PDF.js (chargé à la demande) */
+  function loadPdfjs() {
+    if (!pdfjs) {
+      pdfjs = import(PDFJS_DIR + "pdf.min.js").then(function (lib) {
+        lib.GlobalWorkerOptions.workerSrc = PDFJS_DIR + "pdf.worker.min.js";
+        return lib;
+      });
+      pdfjs.catch(function (e) { pdfjs = null; log("PDF.js : " + e); });
+    }
+    return pdfjs;
+  }
+
+  function getDoc(url) {
+    var abs = new URL(url, location.href).href;
+    if (docCache.has(abs)) return docCache.get(abs);
+    var p = loadPdfjs().then(function (lib) {
+      return lib.getDocument({
+        url: abs, isEvalSupported: false, enableXfa: false,
+        standardFontDataUrl: PDFJS_DIR + "standard_fonts/", cMapUrl: PDFJS_DIR + "cmaps/", cMapPacked: true
+      }).promise;
+    });
+    p.catch(function () { docCache.delete(abs); });
+    docCache.set(abs, p);
+    // au plus 3 documents gardés (courant + préchargés)
+    while (docCache.size > 3) {
+      var oldest = docCache.keys().next().value;
+      var keep = cur && cur.url && new URL(cur.url, location.href).href === oldest;
+      if (keep) { var v = docCache.get(oldest); docCache.delete(oldest); docCache.set(oldest, v); continue; }
+      docCache.get(oldest).then(function (d) { d.destroy(); }, function () {});
+      docCache.delete(oldest);
+    }
+    return p;
+  }
+
+  /* ------------------------------------------------------------------ géométrie */
+  function vw() { return window.innerWidth || 1920; }
+  function vh() { return window.innerHeight || 1080; }
+  function fitScale(w, h) { return Math.min(vw() / w, vh() / h); }
+
+  function clampView(v, w, h) {
+    var s = fitScale(w, h) * v.z;
+    var hx = vw() / (2 * s), hy = vh() / (2 * s);
+    v.cx = 2 * hx >= w ? w / 2 : Math.min(Math.max(v.cx, hx), w - hx);
+    v.cy = 2 * hy >= h ? h / 2 : Math.min(Math.max(v.cy, hy), h - hy);
+    return v;
+  }
+
+  function baseView(page, w, h, useFocus) {
+    var f = cur.info.focus;
+    var v = { page: page, z: 1, cx: w / 2, cy: h / 2 };
+    if (useFocus && f && f.w > 0 && f.h > 0) {
+      var s0 = fitScale(w, h);
+      v.z = Math.min(Math.max(Math.min(vw() / (f.w * s0), vh() / (f.h * s0)), 1), D.zoom_max);
+      v.cx = f.x + f.w / 2;
+      v.cy = f.y + f.h / 2;
+    }
+    return clampView(v, w, h);
+  }
+
+  function sizeOf(page) {
+    if (cur.kind === "pdf") { var sz = cur.sizes[page - 1]; return sz ? [sz.w, sz.h] : null; }
+    return [cur.w, cur.h];
+  }
+
+  /**
+   * Rejoue le journal de commandes (pages, zoom, déplacements) depuis l'état de départ
+   * (page et focus_top du JSON). Chaque étape est bornée : un appui inutile (déjà au
+   * bord, déjà à la dernière page) ne s'accumule pas.
+   */
+  function replay(ops) {
+    var count = cur.kind === "pdf" ? cur.pageCount : 1;
+    var first = Math.min(Math.max(cur.info.page || 1, 1), count);
+    var page = first, start = 0, i;
+    for (i = 0; i < ops.length; i++) {
+      var np = ops[i] === "n" ? Math.min(page + 1, count) : ops[i] === "p" ? Math.max(page - 1, 1) : page;
+      if (np !== page) { page = np; start = i + 1; }
+    }
+    var sz = sizeOf(page);
+    if (!sz) return null;
+    var w = sz[0], h = sz[1];
+    var v = baseView(page, w, h, page === first && start === 0);
+    var s0 = fitScale(w, h);
+    for (i = start; i < ops.length; i++) {
+      var op = ops[i];
+      if (op === "zi") v.z = Math.min(v.z * D.zoom_step, D.zoom_max);
+      else if (op === "zo") v.z = Math.max(v.z / D.zoom_step, 1);
+      else if (op === "0") { v.z = 1; v.cx = w / 2; v.cy = h / 2; }
+      else if (op === "u") v.cy -= D.pan_step * vh() / (s0 * v.z);
+      else if (op === "d") v.cy += D.pan_step * vh() / (s0 * v.z);
+      else if (op === "l") v.cx -= D.pan_step * vw() / (s0 * v.z);
+      else if (op === "r") v.cx += D.pan_step * vw() / (s0 * v.z);
+      clampView(v, w, h);
+    }
+    return v;
+  }
+
+  function placement(v) {
+    var sz = sizeOf(v.page);
+    var s = fitScale(sz[0], sz[1]) * v.z;
+    return { s: s, ox: vw() / 2 - v.cx * s, oy: vh() / 2 - v.cy * s, w: sz[0], h: sz[1] };
+  }
+
+  /* ------------------------------------------------------------------ rendu */
+  function applyView(animate) {
+    if (!cur || !cur.ready) return;
+    var v = replay(S && S.ops ? S.ops : []);
+    if (!v) return;
+    var changed = !view || v.page !== view.page || Math.abs(v.z - view.z) > 1e-6 ||
+      Math.abs(v.cx - view.cx) > 1e-6 || Math.abs(v.cy - view.cy) > 1e-6 || cur.lastW !== vw() || cur.lastH !== vh();
+    view = v; M.view = v; M.page = v.page;
+    cur.lastW = vw(); cur.lastH = vh();
+    if (!changed && !animate) return;
+    var p = placement(v);
+    if (cur.kind === "pdf") {
+      // aperçu immédiat : le tampon affiché est déplacé / agrandi pendant le rendu net
+      var w = wraps[front];
+      if (w.dataset.view && w.dataset.page === String(v.page)) {
+        var o = JSON.parse(w.dataset.view), k = p.s / o.s;
+        w.style.transition = animate ? "transform 180ms ease-out" : "none";
+        w.style.transform = "matrix(" + k + ",0,0," + k + "," + (p.ox - k * o.ox) + "," + (p.oy - k * o.oy) + ")";
+      }
+      requestRender();
+    } else {
+      var el = cur.kind === "video" ? vid : img;
+      el.style.transition = animate ? "transform 180ms ease-out" : "none";
+      el.style.width = p.w + "px";
+      el.style.height = p.h + "px";
+      el.style.transform = "translate(" + p.ox + "px," + p.oy + "px) scale(" + p.s + ")";
+    }
+  }
+
+  function requestRender() {
+    renderWanted = true;
+    if (renderBusy) { if (renderTask) try { renderTask.cancel(); } catch (e) {} return; }
+    renderLoop();
+  }
+
+  function renderLoop() {
+    if (!renderWanted || !cur || cur.kind !== "pdf" || !view) { renderBusy = false; return; }
+    renderWanted = false;
+    renderBusy = true;
+    var c = cur, v = view, p = placement(v), back = 1 - front, w = wraps[back], canvas = w.firstElementChild;
+    c.doc.getPage(v.page).then(function (page) {
+      if (c !== cur) throw new Error("annulé");
+      var dpr = window.devicePixelRatio || 1;
+      // seule la partie visible de la page est dessinée (taille du canvas ≤ écran)
+      var x0 = Math.max(0, p.ox), y0 = Math.max(0, p.oy);
+      var x1 = Math.min(vw(), p.ox + p.w * p.s), y1 = Math.min(vh(), p.oy + p.h * p.s);
+      var cw = Math.max(1, Math.round((x1 - x0) * dpr)), ch = Math.max(1, Math.round((y1 - y0) * dpr));
+      canvas.width = cw; canvas.height = ch;
+      canvas.style.left = x0 + "px"; canvas.style.top = y0 + "px";
+      canvas.style.width = (x1 - x0) + "px"; canvas.style.height = (y1 - y0) + "px";
+      var viewport = page.getViewport({ scale: p.s * dpr });
+      renderTask = page.render({
+        canvasContext: canvas.getContext("2d", { alpha: false }), viewport: viewport,
+        transform: [1, 0, 0, 1, -(x0 - p.ox) * dpr, -(y0 - p.oy) * dpr], annotationMode: 0
+      });
+      return renderTask.promise;
+    }).then(function () {
+      renderTask = null;
+      if (c !== cur) return;
+      w.dataset.view = JSON.stringify({ s: p.s, ox: p.ox, oy: p.oy });
+      w.dataset.page = String(v.page);
+      w.style.transition = "none";
+      w.style.transform = "none";
+      w.classList.add("shown");
+      wraps[front].classList.remove("shown");
+      front = back;
+      M.renders++;
+      if (!c.ready2) { c.ready2 = true; updateVisibility(); }
+    }, function (e) {
+      renderTask = null;
+      if (!e || (e.name !== "RenderingCancelledException" && e.message !== "annulé")) log("rendu PDF : " + e);
+    }).then(function () {
+      renderBusy = false;
+      if (renderWanted) renderLoop();
+    });
+  }
+
+  /* ------------------------------------------------------------------ chargement */
+  function unload() {
+    if (!cur) return;
+    if (cur.kind === "video") {
+      vid.pause();
+      vid.removeAttribute("src");
+      vid.load();                                  // libère le décodeur et coupe le son
+    }
+    if (cur.kind === "image") img.removeAttribute("src");
+    img.classList.remove("shown"); vid.classList.remove("shown");
+    wraps.forEach(function (w) { w.classList.remove("shown"); delete w.dataset.view; });
+    cur = null; view = null; M.ready = false; M.kind = null; M.key = ""; M.page = 0; M.pageCount = 0;
+    lastVideo = { token: -1, playing: null };
+  }
+
+  function load(info, key) {
+    unload();
+    var c = { key: key, kind: info.kind, url: info.url, info: info, ready: false, ready2: false };
+    cur = c; M.key = key; M.kind = info.kind; M.loads++;
+    var fail = function (e) {
+      if (c !== cur) return;
+      log("chargement " + info.file + " : " + (e && e.message ? e.message : e));
+      c.failed = true;                               // reste masqué : aucun message à l'antenne
+      updateVisibility();
+    };
+    if (info.kind === "pdf") {
+      getDoc(info.url).then(function (doc) {
+        if (c !== cur) return;
+        c.doc = doc; c.pageCount = doc.numPages; M.pageCount = doc.numPages;
+        // dimensions de toutes les pages (rotation comprise), sans les dessiner
+        var all = [];
+        for (var i = 1; i <= doc.numPages; i++) all.push(doc.getPage(i).then(function (pg) {
+          var vp = pg.getViewport({ scale: 1 });
+          return { w: vp.width, h: vp.height };
+        }));
+        return Promise.all(all);
+      }).then(function (sizes) {
+        if (c !== cur || !sizes) return;
+        c.sizes = sizes; c.ready = true; M.ready = true;
+        applyView(false);
+      }).catch(fail);
+    } else if (info.kind === "image") {
+      img.onload = function () {
+        if (c !== cur) return;
+        c.w = img.naturalWidth; c.h = img.naturalHeight;
+        var go = function () { if (c !== cur) return; c.ready = c.ready2 = true; M.ready = true; img.classList.add("shown"); applyView(false); updateVisibility(); };
+        if (img.decode) img.decode().then(go, go); else go();
+      };
+      img.onerror = function () { fail("image illisible"); };
+      img.src = info.url;
+    } else if (info.kind === "video") {
+      vid.loop = D.video_end === "loop";
+      vid.muted = false;
+      vid.volume = 1;
+      vid.onloadeddata = function () {
+        if (c !== cur || c.ready) return;
+        c.w = vid.videoWidth || 1920; c.h = vid.videoHeight || 1080;
+        c.ready = c.ready2 = true; M.ready = true;
+        vid.classList.add("shown");
+        applyView(false);
+        syncVideo(true);
+        updateVisibility();
+      };
+      vid.onerror = function () { fail("vidéo illisible (" + (vid.error ? vid.error.code : "?") + ")"); };
+      vid.onended = function () { if (D.video_end === "hide" && c === cur) { c.ended = true; updateVisibility(); } };
+      vid.src = info.url;
+      vid.load();
+    } else {
+      fail("type inconnu");
+    }
+  }
+
+  /* ------------------------------------------------------------------ vidéo */
+  function syncVideo(force) {
+    if (!cur || cur.kind !== "video" || !cur.ready || !S) return;
+    var v = S.video, active = S.show;
+    var seek = force || v.token !== lastVideo.token;
+    if (seek) {
+      var pos = v.position, dur = vid.duration;
+      if (isFinite(dur) && dur > 0) {
+        if (D.video_end === "loop") pos = pos % dur;
+        else if (pos >= dur) { pos = Math.max(0, dur - 0.04); if (D.video_end === "hide" && v.playing) cur.ended = true; }
+      }
+      try { vid.currentTime = pos; } catch (e) {}
+      if (v.token !== lastVideo.token) cur.ended = false;
+    }
+    var shouldPlay = v.playing && active && !cur.ended;
+    if (shouldPlay && vid.paused) {
+      var pr = vid.play();
+      if (pr && pr.catch) pr.catch(function (e) { log("lecture vidéo : " + e); });
+    } else if (!shouldPlay && !vid.paused) {
+      vid.pause();
+    }
+    lastVideo = { token: v.token, playing: v.playing };
+    M.video = { paused: vid.paused, time: vid.currentTime, duration: vid.duration, muted: vid.muted };
+  }
+
+  /* ------------------------------------------------------------------ visibilité */
+  function updateVisibility() {
+    var on = !!(S && S.show && cur && cur.ready && cur.ready2 && !cur.failed && !cur.ended);
+    stage.style.transitionDuration = D.fade_ms + "ms";
+    stage.style.background = on ? D.letterbox : "transparent";
+    stage.classList.toggle("on", on);
+    M.visible = on;
+  }
+
+  /* ------------------------------------------------------------------ préchargement */
+  function preload(sel) {
+    if (!sel || !sel.url || (sel.kind !== "pdf" && sel.kind !== "image")) return;
+    if (cur && cur.url === sel.url) return;
+    var key = sel.url;
+    if (key === preloadKey) return;
+    if (sel.size > 200 * 1024 * 1024) return;      // les très gros fichiers ne sont pas préchargés
+    preloadKey = key;
+    if (sel.kind === "pdf") getDoc(sel.url).catch(function () {});
+    else { var i = new Image(); i.src = sel.url; }
+  }
+
+  /* ------------------------------------------------------------------ boucle */
+  function apply(s) {
+    S = s; M.state = s;
+    if (s.display) for (var k in D) if (s.display[k] !== undefined) D[k] = s.display[k];
+    var sh = s.shown;
+    var wanted = s.visible && sh ? (s.run_seq + "|" + sh.etag) : "";
+    if (wanted && (!cur || cur.key !== wanted)) {
+      load(sh, wanted);
+      lastOpsKey = "";
+    } else if (!wanted && cur) {
+      // masqué : le fondu se termine avant de libérer le média
+      stage.classList.remove("on");
+      var c = cur;
+      setTimeout(function () { if (cur === c && (!S.visible || !S.shown)) unload(); }, D.fade_ms + 50);
+    }
+    if (cur && cur.ready) {
+      var opsKey = s.ops_seq + ":" + s.ops.length;
+      if (opsKey !== lastOpsKey) { applyView(lastOpsKey !== ""); lastOpsKey = opsKey; }
+      syncVideo(false);
+    }
+    updateVisibility();
+    preload(s.selection);
+    if (DEBUG) {
+      dbg.style.display = "block";
+      dbg.textContent = "show=" + s.show + " visible=" + s.visible + " blank=" + s.blank +
+        "\nmédia=" + (sh ? sh.file + " (" + sh.kind + ")" : "-") + " page=" + M.page + "/" + M.pageCount +
+        " zoom=" + (view ? view.z.toFixed(2) : "-") +
+        "\nsélection=" + (s.selection ? (s.selection.stream + "/" + s.selection.phase + "/" + s.selection.file) : "-") +
+        (s.last_event ? "\névénement : " + s.last_event.message : "") + (M.errors.length ? "\nerreur : " + M.errors[M.errors.length - 1] : "");
+    }
+  }
+
+  function poll() {
+    var t0 = Date.now();
+    fetch(API + (API.indexOf("?") < 0 ? "?" : "&") + "action=media_get_state", { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (s) { failures = 0; if (s && s.ok) apply(s); })
+      .catch(function (e) {
+        // API momentanément injoignable : l'image en cours reste (pas de coupure à l'antenne)
+        if (++failures === 1 || failures % 20 === 0) log("API du module : " + e);
+      })
+      .then(function () {
+        var wait = Math.max(50, (failures ? Math.min(3000, D.poll_ms * (1 + failures)) : D.poll_ms) - (Date.now() - t0));
+        setTimeout(poll, wait);
+      });
+  }
+
+  window.addEventListener("resize", function () { if (cur && cur.ready) applyView(false); });
+  poll();
+})();
+</script>
+</body>
+</html>

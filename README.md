@@ -8,6 +8,7 @@ Outils pour la régie JustStream (Companion, Stream Deck, ATEM, OBS, Raspberry P
 | `JustStreamGenerator/` | Le même générateur en logiciel Windows (PySide6, `.exe`) |
 | `overlays/` | Module overlay OBS (4 fichiers) : intervenant, sujet, média, direct, horloge, logo |
 | `prompteur/` | Module prompteur OBS (3 fichiers) : bandeau défilant + `prompteur_api.php` |
+| `media/` | **Lecteur de médias OBS** (PDF, vidéos, images) piloté par Companion : `media_api.php` + PDF.js local |
 | `telechargement/` | Page web locale pour télécharger l'exécutable et les modules |
 | `*_extras/` | Documentation et tests des modules (à ne pas copier sur le Pi) |
 
@@ -34,7 +35,7 @@ Compilation manuelle sur Windows : `JustStreamGenerator\build.bat`.
 
 ## Installer un module sur le Raspberry Pi
 
-1. Zippez le dossier (`overlays` ou `prompteur`) et copiez le zip dans `\\10.1.1.94\Stream\`.
+1. Zippez le dossier (`overlays`, `prompteur` ou `media`) et copiez le zip dans `\\10.1.1.94\Stream\`.
 2. Sur le Pi :
 
 ```bash
@@ -44,9 +45,10 @@ rm /home/juststream/Stream/prompteur.zip
 ```
 
 3. Dans OBS, source navigateur : `http://10.1.1.94/prompteur/index.html` (1920×60)
-   ou `http://10.1.1.94/overlays/index.html?type=intervenant`.
+   ou `http://10.1.1.94/overlays/index.html?type=intervenant`,
+   ou `http://10.1.1.94/media/` (source `JUSTSTREAM_MEDIA`, 1920×1080 — voir `media/README.md`).
 
-Détails : `generateur_extras/README.md`, `overlays_extras/README.md`, `prompteur_extras/README.md`, `JustStreamGenerator/README.md`.
+Détails : `media/README.md`, `generateur_extras/README.md`, `overlays_extras/README.md`, `prompteur_extras/README.md`, `JustStreamGenerator/README.md`.
 
 ## Tests
 
@@ -55,4 +57,5 @@ cd JustStreamGenerator && python -m pytest -q tests
 cd generateur_extras && node tests/test_generateur_browser.js
 cd overlays_extras && python -m pytest -q tests
 cd prompteur_extras && python -m pytest -q tests
+cd media_extras/tests && python -m pytest -q test_media_api.py && node test_media_browser.js
 ```

@@ -51,7 +51,7 @@ images. Il remplace l'ouverture des médias par commandes Shell sur le PC Window
 |---|---|---|
 | PDF | `pdf` | PDF.js 4.10 hébergé dans `vendor/pdfjs/`. La page du JSON est ouverte, affichée en entier. Pages, zoom et déplacements fonctionnent. Le rendu est net à chaque niveau de zoom. |
 | Images | `png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp` | Proportions respectées. Zoom et déplacements possibles. |
-| Vidéos | `mp4`, `m4v`, `webm`, `mov`, `mkv`, `ogv` | Lecteur HTML5 avec le son. Play, Pause, Stop et Restart. Après un rechargement de la source, la lecture reprend à la bonne position. |
+| Vidéos | `mp4`, `m4v`, `webm`, `mov`, `mkv`, `ogv` | Lecteur HTML5 avec le son. Play, Pause, Stop, Restart, Avancer et Reculer (bornés au début et à la fin ; en pause, la vidéo reste en pause). Après un rechargement de la source, la lecture reprend à la bonne position. |
 | Autres | `avi`, `wmv`, `flv`, `doc(x)`, `xls(x)`, `ppt(x)`, `txt` | Non affichables par un navigateur. Run Media répond 415 et n'affiche rien. Utilisez l'ancien système Shell pour ces fichiers. |
 
 Dans OBS, `mp4` et `mov` fonctionnent en H.264 et AAC. `mkv` dépend des codecs du fichier.
@@ -221,6 +221,9 @@ L'adresse de base est `http://10.1.1.94/media/media_api.php`.
 | Play / Pause séparés | POST | `…?action=media_play`, `…?action=media_pause` |
 | Restart (nouveau) | POST | `http://10.1.1.94/media/media_api.php?action=media_restart` |
 | Stop (nouveau) | POST | `http://10.1.1.94/media/media_api.php?action=media_stop` (vidéo à l'arrêt au début, reste visible) |
+| Avancer (nouveau) | POST | `http://10.1.1.94/media/media_api.php?action=media_forward` (10 s ; `&seconds=30` pour un autre pas) |
+| Reculer (nouveau) | POST | `http://10.1.1.94/media/media_api.php?action=media_backward` (10 s ; `&seconds=30` pour un autre pas) |
+| Aller à une position (nouveau) | POST | `http://10.1.1.94/media/media_api.php?action=media_seek&position=90` (en secondes) |
 
 `<API>` est l'adresse actuelle de votre API principale, déjà utilisée par vos boutons.
 
@@ -248,6 +251,9 @@ vers le haut. Down, Left et Right suivent le même principe.
 | `visible` | `1` après Run, `0` après Kill |
 | `blank` | `1` pendant un Blank |
 | `playing` | `1` si une vidéo est en lecture |
+| `position` | Position de la vidéo, en secondes |
+| `duration` | Durée de la vidéo, en secondes (connue une fois la vidéo chargée par OBS) |
+| `remaining` | Temps restant, en secondes |
 | `file` | Fichier affiché |
 | `kind` | `pdf`, `image` ou `video` |
 | `name` | Nom logique de l'entrée du JSON |
@@ -281,6 +287,7 @@ ces requêtes sont à saisir par vous.
 | `zoom_max` | `8` | Zoom maximal |
 | `pan_step` | `0.10` | Pas des déplacements |
 | `video_end` | `hold` | Fin de vidéo : `hold`, `hide` ou `loop` |
+| `seek_step` | `10` | Pas d'Avancer et Reculer, en secondes |
 | `allowed_networks` | réseaux locaux | Adresses autorisées |
 | `api_token` | vide | Jeton facultatif |
 | `allow_get_actions` | `false` | Accepter les commandes en GET |

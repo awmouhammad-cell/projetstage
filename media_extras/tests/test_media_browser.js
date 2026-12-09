@@ -238,6 +238,35 @@ async function test(name, fn) {
     assert.deepStrictEqual(v, { src: false, ready: 0, paused: true }, "décodeur libéré, son coupé");
   });
 
+  await test("vidéo : avancer et reculer (bornés au début et à la fin)", async () => {
+    if (!info.has_video) { console.log("       (ffmpeg absent : test ignoré)"); return; }
+    await select("clip.webm");
+    await post("media_run");
+    await until((m) => m.visible && m.kind === "video" && m.video && !m.video.paused, "lecture");
+    const st = async () => (await (await fetch(MEDIA + "media_api.php?action=media_get_state")).json()).video;
+    const t0 = Date.now();
+    while (!((await st()).duration > 5.9)) { assert.ok(Date.now() - t0 < 5000, "durée non transmise"); await sleep(100); }
+    await post("media_pause");
+    await until((m) => m.video.paused, "pause");
+    await post("media_seek&position=1");
+    await until((m) => Math.abs(m.video.time - 1) < 0.1, "position 1 s");
+    await post("media_forward&seconds=3");
+    await until((m) => Math.abs(m.video.time - 4) < 0.1 && m.video.paused, "avance de 3 s, toujours en pause");
+    await post("media_backward&seconds=2");
+    await until((m) => Math.abs(m.video.time - 2) < 0.1, "recul de 2 s");
+    await post("media_backward");                                     // 10 s : borné au début
+    await until((m) => m.video.time < 0.1, "début");
+    await post("media_play");
+    await until((m) => !m.video.paused && m.video.time > 0.3, "lecture");
+    await post("media_forward");                                      // 10 s : borné à la fin
+    await until((m) => m.video.time > 5.8, "fin");
+    assert.ok((await M()).visible, "reste visible en fin de vidéo (hold)");
+    await post("media_backward&seconds=3");
+    await until((m) => !m.video.paused && m.video.time > 2.8 && m.video.time < 4, "reprend 3 s avant la fin");
+    await post("media_kill");
+    await hidden();
+  });
+
   await test("changement de média : le média affiché reste jusqu'au Run, le suivant est préchargé", async () => {
     await select("doc.pdf");
     await post("media_run");

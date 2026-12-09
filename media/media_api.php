@@ -73,6 +73,7 @@ $CFG = [
     'pan_step' => 0.10,            // fraction de la zone visible par appui
     'video_end' => 'hold',         // 'hold' (dernière image), 'hide' ou 'loop'
     'blank_pauses_video' => true,
+    'seek_step' => 10,             // secondes pour media_forward / media_backward (ou &seconds=N)
 
     // Sécurité des commandes (mêmes règles que le prompteur)
     'allowed_networks' => ['127.0.0.1/32', '::1/128', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'],
@@ -107,6 +108,7 @@ const MD_WRITE_ACTIONS = [
     'media_page_next', 'media_page_previous', 'media_zoom_in', 'media_zoom_out', 'media_view_reset',
     'media_up', 'media_down', 'media_left', 'media_right',
     'media_play', 'media_pause', 'media_play_pause', 'media_restart', 'media_stop',
+    'media_forward', 'media_backward', 'media_seek', 'media_report_duration',
 ];
 const MD_OPS = [
     'media_page_next' => 'n', 'media_page_previous' => 'p', 'media_zoom_in' => 'zi', 'media_zoom_out' => 'zo',
@@ -225,7 +227,8 @@ function md_state_default(): array
         'revision' => 0, 'updated_at' => null, 'updated_by' => null,
         'run_seq' => 0, 'visible' => false, 'blank' => false, 'shown' => null,
         'ops' => [], 'ops_seq' => 0,
-        'video' => ['playing' => false, 'base' => 0.0, 'started_at' => 0.0, 'token' => 0, 'resume_after_blank' => false],
+        'video' => ['playing' => false, 'base' => 0.0, 'started_at' => 0.0, 'token' => 0, 'resume_after_blank' => false,
+                    'duration' => 0.0, 'loop' => false],
         'last_event' => null,
     ];
 }
@@ -605,10 +608,24 @@ function md_serve_file(string $path, string $mime, string $name): void
 /* ==========================================================================
    Logique d'affichage
    ========================================================================== */
+/** Position de lecture (s), bornée à la durée de la vidéo quand le lecteur l'a transmise. */
 function md_video_position(array $v): float
 {
     $pos = (float)$v['base'] + (!empty($v['playing']) ? max(0.0, md_now() - (float)$v['started_at']) : 0.0);
+    $dur = (float)($v['duration'] ?? 0);
+    if ($dur > 0) $pos = !empty($v['loop']) ? fmod($pos, $dur) : min($pos, $dur);
     return round($pos, 3);
+}
+
+/** Va à une position (s) : bornée entre 0 et la fin ; la lecture continue si elle était en cours. */
+function md_video_seek(array &$s, float $pos): void
+{
+    $dur = (float)$s['video']['duration'];
+    $pos = max(0.0, $pos);
+    if ($dur > 0) $pos = min($pos, max(0.0, $dur - 0.05));
+    $s['video']['base'] = round($pos, 3);
+    $s['video']['started_at'] = md_now();
+    $s['video']['token']++;
 }
 
 function md_video_pause(array &$s): void
@@ -633,7 +650,7 @@ function md_event(array &$s, string $type, string $message): void
 }
 
 /** Affiche un média résolu (Run Media). */
-function md_show(array &$s, array $info): void
+function md_show(array &$s, array $info, bool $loop = false): void
 {
     $s['shown'] = $info + ['run_at' => date('c')];
     $s['visible'] = true;
@@ -642,7 +659,8 @@ function md_show(array &$s, array $info): void
     $s['ops_seq']++;
     $s['run_seq']++;
     $s['video'] = ['playing' => $info['kind'] === 'video', 'base' => 0.0, 'started_at' => md_now(),
-                   'token' => (int)$s['video']['token'] + 1, 'resume_after_blank' => false];
+                   'token' => (int)$s['video']['token'] + 1, 'resume_after_blank' => false,
+                   'duration' => 0.0, 'loop' => $loop];
 }
 
 function md_hide(array &$s, string $type, string $why): bool
@@ -696,7 +714,8 @@ function md_public(array $cfg, array $s, ?array $sel, array $warn): array
         'revision' => $s['revision'], 'run_seq' => $s['run_seq'],
         'show' => $show, 'visible' => $s['visible'], 'blank' => $s['blank'],
         'shown' => $sh, 'ops' => $s['ops'], 'ops_seq' => $s['ops_seq'],
-        'video' => ['playing' => (bool)$s['video']['playing'], 'position' => md_video_position($s['video']), 'token' => (int)$s['video']['token']],
+        'video' => ['playing' => (bool)$s['video']['playing'], 'position' => md_video_position($s['video']),
+                    'token' => (int)$s['video']['token'], 'duration' => (float)$s['video']['duration']],
         'selection' => $selInfo,
         'last_event' => $s['last_event'],
         'display' => [
@@ -728,7 +747,7 @@ function md_get_state(array $cfg): void
                 if ($w === null) return false;
                 if ($w === 'follow') {
                     [$info, , $msg] = md_resolve($cfg, $sel['stream'], $sel['phase'], $sel['file']);
-                    if ($info !== null && (!$cfg['require_in_phase'] || $info['in_phase'])) { md_show($st, $info); return true; }
+                    if ($info !== null && (!$cfg['require_in_phase'] || $info['in_phase'])) { md_show($st, $info, $cfg['video_end'] === 'loop'); return true; }
                     return md_hide($st, 'auto', 'nouveau média non affichable : ' . ($msg ?: 'hors phase'));
                 }
                 return md_hide($st, 'auto', 'masqué automatiquement : ' . $w);
@@ -748,6 +767,10 @@ function md_get_state(array $cfg): void
             'file' => (string)($sh['file'] ?? ''), 'kind' => (string)($sh['kind'] ?? ''), 'name' => (string)($sh['name'] ?? ''),
             'legend' => (string)($sh['legend'] ?? ''), 'stream' => (string)($sh['stream'] ?? ''), 'phase' => (string)($sh['phase'] ?? ''),
             'playing' => $s['video']['playing'] ? '1' : '0',
+            'position' => (string)(int)floor(md_video_position($s['video'])),
+            'duration' => (string)(int)round((float)$s['video']['duration']),
+            'remaining' => (float)$s['video']['duration'] > 0
+                ? (string)(int)ceil(max(0.0, (float)$s['video']['duration'] - md_video_position($s['video']))) : '',
             'selection' => (string)($sel['file'] ?? ''), 'selection_changed' => !empty($pub['selection']['changed']) ? '1' : '0',
             'event' => (string)($s['last_event']['message'] ?? ''),
         ];
@@ -786,7 +809,7 @@ function md_command(array $cfg, string $action): void
                     $s['shown'] = null;
                     return true;
                 }
-                md_show($s, $info);
+                md_show($s, $info, $cfg['video_end'] === 'loop');
                 md_event($s, 'run', 'affiché : ' . $info['file']);
                 $result['message'] = $info['file'];
                 return true;
@@ -813,6 +836,28 @@ function md_command(array $cfg, string $action): void
                 }
                 return true;
 
+            case 'media_report_duration':
+                // envoyé une fois par le lecteur OBS quand la vidéo est chargée
+                $d = md_param('duration');
+                $run = md_param('run');
+                if (($s['shown']['kind'] ?? '') !== 'video' || $run === null || (int)$run !== (int)$s['run_seq']
+                    || $d === null || !is_numeric($d) || (float)$d <= 0 || (float)$d > 86400) {
+                    $result = ['code' => 409, 'message' => 'Durée ignorée.'];
+                    return false;
+                }
+                if (abs((float)$s['video']['duration'] - (float)$d) < 0.01) return false;
+                $pos = md_video_position(['duration' => 0.0] + $s['video']);
+                $s['video']['duration'] = round((float)$d, 3);
+                if ($pos > (float)$d && empty($s['video']['loop'])) {     // la vidéo est déjà finie
+                    $s['video']['base'] = (float)$d;
+                    $s['video']['started_at'] = md_now();
+                }
+                $result['message'] = (string)$s['video']['duration'];
+                return true;
+
+            case 'media_forward':
+            case 'media_backward':
+            case 'media_seek':
             case 'media_play':
             case 'media_pause':
             case 'media_play_pause':
@@ -821,6 +866,23 @@ function md_command(array $cfg, string $action): void
                 if (($s['shown']['kind'] ?? '') !== 'video') {
                     $result = ['code' => 409, 'message' => 'Aucune vidéo affichée.'];
                     return false;
+                }
+                if ($action === 'media_forward' || $action === 'media_backward') {
+                    $sec = md_param('seconds');
+                    $step = $sec !== null && is_numeric($sec) && (float)$sec > 0 && (float)$sec <= 3600 ? (float)$sec : (float)$cfg['seek_step'];
+                    md_video_seek($s, md_video_position($s['video']) + ($action === 'media_forward' ? $step : -$step));
+                    $result['message'] = (string)$s['video']['base'];
+                    return true;
+                }
+                if ($action === 'media_seek') {
+                    $p = md_param('position');
+                    if ($p === null || !is_numeric($p)) {
+                        $result = ['code' => 400, 'message' => 'Paramètre position (secondes) manquant.'];
+                        return false;
+                    }
+                    md_video_seek($s, (float)$p);
+                    $result['message'] = (string)$s['video']['base'];
+                    return true;
                 }
                 if ($action === 'media_restart' || $action === 'media_stop') {
                     $s['video']['base'] = 0.0;

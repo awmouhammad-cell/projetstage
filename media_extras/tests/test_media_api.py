@@ -218,9 +218,49 @@ def test_video_play_pause_resume_stop_restart(stack):
     assert v["playing"] is False and v["token"] == t0 + 3
 
 
+def test_video_forward_backward_seek(stack):
+    if not stack.has_video:
+        pytest.skip("ffmpeg absent")
+    select(stack, "clip.webm")
+    post(stack, "media_run")
+    assert post(stack, "media_report_duration", run="99", duration="6").status == 409      # ancien Run : ignoré
+    assert post(stack, "media_report_duration", run="1", duration="abc").status == 409
+    assert post(stack, "media_report_duration", run="1", duration="6.04").status == 200
+    assert state(stack)["video"]["duration"] == 6.04
+    post(stack, "media_pause")
+    t = state(stack)["video"]["token"]
+    assert post(stack, "media_seek", position="2").status == 200
+    v = state(stack)["video"]
+    assert v["position"] == 2 and v["playing"] is False and v["token"] == t + 1
+    post(stack, "media_forward", seconds="1.5")
+    assert state(stack)["video"]["position"] == 3.5
+    post(stack, "media_forward")                                   # pas par défaut (10 s) : borné à la fin
+    assert state(stack)["video"]["position"] == 5.99
+    post(stack, "media_backward", seconds="3")
+    assert state(stack)["video"]["position"] == 2.99
+    post(stack, "media_backward")                                  # borné au début
+    assert state(stack)["video"]["position"] == 0
+    assert post(stack, "media_seek").status == 400
+    assert post(stack, "media_seek", position="-5").status == 200 and state(stack)["video"]["position"] == 0
+    post(stack, "media_seek", position="5.9")
+    post(stack, "media_play")
+    time.sleep(0.6)
+    assert state(stack)["video"]["position"] == 6.04, "jamais au-delà de la fin"
+    post(stack, "media_backward", seconds="2")                     # après la fin : reprend 2 s avant
+    v = state(stack)["video"]
+    assert v["playing"] is True and 4.0 <= v["position"] < 4.3
+    assert text_field(stack, "duration") == "6"
+    post(stack, "media_pause")
+    post(stack, "media_seek", position="1.2")
+    assert text_field(stack, "position") == "1" and text_field(stack, "remaining") == "5"
+    post(stack, "media_forward", seconds="9999")                   # valeur hors limites : pas par défaut
+    assert state(stack)["video"]["position"] == 5.99
+
+
 def test_video_commands_refused_without_video(stack):
     post(stack, "media_run")
-    for a in ("media_play", "media_pause", "media_play_pause", "media_restart", "media_stop"):
+    for a in ("media_play", "media_pause", "media_play_pause", "media_restart", "media_stop",
+              "media_forward", "media_backward", "media_seek"):
         assert post(stack, a).status == 409, a
 
 

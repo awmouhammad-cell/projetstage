@@ -326,7 +326,16 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
 
   media: {
     /* Étiquette bleue de la légende ("" pour la masquer). Paramètre : ?label= */
-    label: "Média"
+    label: "Média",
+    /*
+     * Origine de la légende. Paramètre : ?source=
+     *   "lecteur"   : média réellement affiché par le lecteur media (Run -> visible,
+     *                 Kill / Blank -> masquée), quelle que soit la vue ;
+     *   "selection" : ancien comportement (média sélectionné + vue contenant « media »).
+     */
+    source: "lecteur",
+    /* État du lecteur media. Paramètre : ?media_api= */
+    playerApi: "/media/media_api.php?action=media_get_state"
   },
 
   direct: {
@@ -508,8 +517,10 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
    * fois la précédente terminée. En cas d'échec, les dernières données valides
    * restent affichées et l'intervalle s'allonge progressivement (maxRetryMs).
    */
-  function Poller(url, onData, onStatus) {
+  function Poller(url, onData, onStatus, apiName) {
     var stopped = false, timer = null, fails = 0;
+    /* Les statistiques ne comptent que l'API des overlays (pas le lecteur media). */
+    var st = apiName ? { requests: 0, inflight: 0, maxInflight: 0, errors: 0 } : stats;
     var every = num("poll", cfg.pollMs, 250, 10000);
     var timeout = Math.max(500, Number(cfg.timeoutMs) || 2500);
     var maxRetry = Math.max(every, Number(cfg.maxRetryMs) || 5000);
@@ -525,9 +536,9 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
       if (stopped) return;
       var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
       var killer = setTimeout(function () { if (ctrl) ctrl.abort(); }, timeout);
-      stats.requests++;
-      stats.inflight++;
-      stats.maxInflight = Math.max(stats.maxInflight, stats.inflight);
+      st.requests++;
+      st.inflight++;
+      st.maxInflight = Math.max(st.maxInflight, st.inflight);
       var sep = url.indexOf("?") >= 0 ? "&" : "?";
       fetch(url + sep + "_=" + Date.now(), {
         method: "GET", cache: "no-store", credentials: "omit",
@@ -537,22 +548,22 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
           if (t.length > 1000000) throw new Error("Réponse trop volumineuse");
           var d;
           try { d = JSON.parse(t); } catch (e) { throw new Error("Réponse non JSON (HTTP " + r.status + ")"); }
-          if (!obj(d) || d.api !== "juststream-overlay") throw new Error("Réponse inattendue (HTTP " + r.status + ")");
+          if (!obj(d) || d.api !== (apiName || "juststream-overlay")) throw new Error("Réponse inattendue (HTTP " + r.status + ")");
           if (d.ok === false) throw new Error(str(d.error) || "API indisponible");
           return d;
         });
       }).then(function (d) {
         fails = 0;
-        stats.lastOk = Date.now();
+        st.lastOk = Date.now();
         onData(d);
         onStatus("ok", "");
       }).catch(function (e) {
         fails++;
-        stats.errors++;
+        st.errors++;
         onStatus("error", e && e.name === "AbortError" ? "Délai dépassé" : String(e && e.message || e));
       }).then(function () {
         clearTimeout(killer);
-        stats.inflight--;
+        st.inflight--;
         schedule();
       });
     }
@@ -778,6 +789,21 @@ window.JUSTSTREAM_OVERLAY_CONFIG = {
       tag.classList.toggle("is-empty", !label);
       var p = J.Presenter(root, function (vm) { J.setText(txt, vm.legend); J.fitText(txt, 30); });
       J.onObsShow(p.replay);
+      var preview = J.flag("preview", false) && window.parent !== window;
+      if (String(J.param("source", cfg.media.source)) === "lecteur" && !preview && !J.flag("demo", false)) {
+        /* Légende du média affiché par le lecteur media (media_api.php). */
+        var url = null;
+        try { url = new URL(J.param("media_api", cfg.media.playerApi), window.location.href).href; } catch (e) { url = null; }
+        if (!url || !/^https?:/.test(url)) return;
+        J.start({ needsData: false, render: function () {
+          J.Poller(url, function (d) {
+            var sh = J.obj(d.shown);
+            var legend = d.show === true && sh ? J.str(sh.legend, 160) : "";
+            p.update({ visible: legend !== "", legend: legend });
+          }, function () {}, "juststream-media");
+        } });
+        return;
+      }
       J.start({ render: function (d) {
         var m = J.obj(d && d.media);
         var legend = m && m.selected === true ? J.str(m.legend, 160) : "";

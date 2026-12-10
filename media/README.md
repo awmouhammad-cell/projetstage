@@ -257,7 +257,7 @@ vers le haut. Down, Left et Right suivent le même principe.
 | `file` | Fichier affiché |
 | `kind` | `pdf`, `image` ou `video` |
 | `name` | Nom logique de l'entrée du JSON |
-| `legend` | Légende de l'entrée du JSON |
+| `legend` | Légende de l'entrée du JSON (également affichée par l'overlay `overlays/index.html?type=media` tant que le média est à l'antenne) |
 | `stream` | Stream du média affiché |
 | `phase` | Phase du média affiché |
 | `selection` | Média sélectionné dans l'API |

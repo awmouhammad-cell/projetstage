@@ -72,6 +72,13 @@ async function waitFor(page, fn, arg, timeout = 5000) {
 
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  // Lecteur media simulé (media_api.php?action=media_get_state)
+  let player = { ok: true, api: "juststream-media", show: false, visible: false, blank: false, shown: null };
+  let playerRequests = 0;
+  await ctx.route("**/media/media_api.php*", (r) => {
+    playerRequests++;
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(player) });
+  });
   async function open(url) {
     const page = await ctx.newPage();
     const errors = [];
@@ -230,8 +237,8 @@ async function waitFor(page, fn, arg, timeout = 5000) {
     await page.close();
   });
 
-  await test("média : masqué sans sélection, affiché avec state_media + vue média", async () => {
-    const page = await open("/index.html?type=media");
+  await test("média (?source=selection) : masqué sans sélection, affiché avec state_media + vue média", async () => {
+    const page = await open("/index.html?type=media&source=selection");
     await sleep(1500);
     assert.ok(!(await page.evaluate(() => document.querySelector(".md").classList.contains("is-in"))));
     writeJson(path.join(root, "stream1", "state_media.json"), { current_media: "pdf.pdf" });
@@ -242,6 +249,34 @@ async function waitFor(page, fn, arg, timeout = 5000) {
     writeJson(path.join(root, "stream1", "phases", "p01", "state_view.json"), { current_view: "intv1_only" });
     await waitFor(page, () => !document.querySelector(".md").classList.contains("is-in"));
     await page.close();
+  });
+
+  await test("média (par défaut) : légende du média lancé par le lecteur, quelle que soit la vue", async () => {
+    // la vue courante est intv1_only : l'ancien mode masquerait la légende
+    writeJson(path.join(root, "stream1", "phases", "p01", "state_view.json"), { current_view: "intv1_only" });
+    const page = await open("/index.html?type=media");
+    await sleep(1200);
+    assert.ok(playerRequests > 0, "lecteur non interrogé");
+    assert.ok(!(await page.evaluate(() => document.querySelector(".md").classList.contains("is-in"))));
+    const shown = { file: "pdf1.pdf", kind: "pdf", name: "pdf1_stream2", legend: "Données complémentaires" };
+    player = { ok: true, api: "juststream-media", show: true, visible: true, blank: false, shown };       // Run
+    await waitFor(page, () => document.querySelector(".md.is-in"));
+    assert.strictEqual(await page.textContent(".md-band .txt"), "Données complémentaires");
+    player = { ok: true, api: "juststream-media", show: false, visible: true, blank: true, shown };       // Blank
+    await waitFor(page, () => !document.querySelector(".md").classList.contains("is-in"));
+    player = { ok: true, api: "juststream-media", show: true, visible: true, blank: false, shown: Object.assign({}, shown, { legend: "<b>Autre</b>" }) };
+    await waitFor(page, () => document.querySelector(".md.is-in") && document.querySelector(".md-band .txt").textContent === "<b>Autre</b>");
+    player = { ok: true, api: "juststream-media", show: true, visible: true, blank: false, shown: Object.assign({}, shown, { legend: "" }) };
+    await waitFor(page, () => !document.querySelector(".md").classList.contains("is-in"));   // légende vide : masquée
+    player = { ok: true, api: "juststream-overlay", show: true, shown };                         // réponse d'une autre API : ignorée
+    await sleep(800);
+    assert.ok(!(await page.evaluate(() => document.querySelector(".md").classList.contains("is-in"))));
+    player = { ok: true, api: "juststream-media", show: false, visible: false, blank: false, shown };     // Kill
+    await sleep(600);
+    assert.ok(!(await page.evaluate(() => document.querySelector(".md").classList.contains("is-in"))));
+    assert.deepStrictEqual(page.errors, []);
+    await page.close();
+    fs.unlinkSync(path.join(root, "stream1", "phases", "p01", "state_view.json"));
   });
 
   await test("sujet : scène déduite, ?scene=N, ?texte=, mode=off", async () => {

@@ -27,7 +27,7 @@ OBS comme **sources navigateur** :
 |---|---|---|
 | Intervenant | `index.html?type=intervenant` | `intv1.name` de la phase courante (bandeau bas gauche, entrée/sortie horizontale) |
 | Sujet | `index.html?type=sujet` | Grand bandeau bleu, texte blanc en majuscules (voir §6 : origine du texte) |
-| Média | `index.html?type=media` | `legend` du média sélectionné ; masqué si aucun média n'est affiché |
+| Média | `index.html?type=media` | `legend` du média **affiché par le lecteur media** (`/media/`) : apparaît au Run, disparaît au Kill ou au Blank, quelle que soit la vue. `?source=selection` : ancien comportement (média sélectionné + vue contenant `media`) |
 | Direct | `index.html?type=direct` | Boîte rouge « DIRECT » |
 | Horloge | `index.html?type=horloge` | HH:MM (heure du PC qui exécute OBS) |
 | Logo | `index.html?type=logo` | PNG transparent remplaçable (`logo.png`) |
@@ -313,12 +313,12 @@ Les fichiers `tests/fixtures/` sont des copies de vos `api.php`, `functions.php`
    scène choisie, par exemple dans `<stream>/phases/<phase>/state_scene.json`
    (`{"current_scene": "…"}`) écrit par une nouvelle action Companion. Cette modification
    n'a **pas** été faite ; l'API overlay pourrait la lire en quelques lignes.
-2. **« Média sélectionné »** : votre API considère toujours qu'un média est courant (le premier
+2. **« Média sélectionné »** (seulement avec `?source=selection`) : votre API considère toujours qu'un média est courant (le premier
    fichier par défaut). Le module affiche la légende seulement si `state_media.json` existe, si
    le fichier est référencé dans la phase courante **et** si le nom de la vue courante contient
    `media` (règle déduite de vos noms de vues `intv1_media` / `intv1_only`). Si vos futures vues
    ne suivent pas cette convention, modifiez `media_view_marker` dans la configuration en tête de `overlay_api.php`
-   (`''` = ignorer la vue). Une information explicite « média à l'antenne » serait plus sûre.
+   (`''` = ignorer la vue). **Par défaut, l'overlay utilise désormais l'information explicite « média à l'antenne »** du lecteur media (`/media/media_api.php?action=media_get_state` : `show` et `shown.legend`). Adresse modifiable avec `?media_api=` ou `media.playerApi` dans la configuration en tête de `index.html`.
 3. **Correspondance média ↔ légende** : elle se fait sur le nom de fichier à la fin du `path`
    UNC. Si deux entrées de `media` pointent vers le même fichier, la première est retenue.
 4. **`view_load_current`** lit `<stream>/state_view.json` alors que `view_next` / `view_previous`

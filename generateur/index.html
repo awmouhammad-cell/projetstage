@@ -130,7 +130,11 @@ dialog::backdrop { background: #0009; }
 /* =========================================================================
    CONSTANTES (identiques au logiciel Windows et à votre API PHP)
    ========================================================================= */
-const DEFAULT_TEMPLATE = "run_1people_1media";
+/* Template : « run_<N>people_<M>media » (N intervenants, M = 1 si la phase a des médias), recalculé tant qu'il suit ce format. */
+const TEMPLATE_RE = /^run_\d+people_\d+media$/;
+const MAX_SPEAKERS = 4;
+/* Un seul texte de prompteur par phase, à côté du JSON : phases/phaseNN/text.txt */
+const PROMPT_FILE = "text.txt";
 const PROTECTED = ["state.json", "state_media.json", "state_view.json", "command.txt"];
 const MEDIA_EXT = ["mp4", "avi", "mov", "mkv", "wmv", "flv", "webm", "jpg", "jpeg", "png", "gif", "bmp", "webp",
   "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt"];
@@ -141,16 +145,28 @@ const SS = { W: 32, H: 18, X: [-48, 48], Y: [-27, 27], SIZE: [0.07, 1], CROP_TB:
 const SAFE_NAME = /^[A-Za-z0-9_-]+$/;
 const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/;
 const DRAFT_KEY = "juststream_generateur_draft";
-const REFERENCE = {"template":"run_1people_1media","intv1":{"name":"momo","bgccolor":"336699","box":1},"media":[],"scenes":[],
-  "views":{"intv1_only":{"transition_rate_ms":600,"transition_easing":"Linear","boxes":[
+/* Modèle de référence (run_2people_1media) : 2 intervenants, 4 vues, 2 thèmes. */
+const REFERENCE = {"template":"run_2people_0media","intv1":{"name":"Intervenant 1","bgccolor":"336699","box":1},
+  "intv2":{"name":"Intervenant 2","bgccolor":"993366","box":2},"media":[],"scenes":[],
+  "views":{"intv1_only":{"transition_rate_ms":500,"transition_easing":"Linear","boxes":[
     {"box":1,"on_air":true,"source":"3","size":1,"x":16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
     {"box":2,"on_air":false,"source":"3","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
     {"box":3,"on_air":false,"source":"3","size":1,"x":0,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
     {"box":4,"on_air":false,"source":"7","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0}]},
-  "intv1_media":{"transition_rate_ms":600,"transition_easing":"Linear","boxes":[
+  "intv2_only":{"transition_rate_ms":500,"transition_easing":"Linear","boxes":[
+    {"box":1,"on_air":false,"source":"3","size":1,"x":16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":2,"on_air":true,"source":"3","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":3,"on_air":false,"source":"3","size":1,"x":0,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":4,"on_air":false,"source":"7","size":1,"x":0,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0}]},
+  "intv1_intv2":{"transition_rate_ms":500,"transition_easing":"Linear","boxes":[
+    {"box":1,"on_air":true,"source":"3","size":1,"x":16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":2,"on_air":true,"source":"3","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":3,"on_air":false,"source":"3","size":1,"x":0,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":4,"on_air":false,"source":"7","size":1,"x":0,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0}]},
+  "intv1_media":{"transition_rate_ms":500,"transition_easing":"Linear","boxes":[
     {"box":1,"on_air":true,"source":"3","size":1,"x":16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
     {"box":2,"on_air":false,"source":"3","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
-    {"box":3,"on_air":true,"source":"3","size":1,"x":17.28,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
+    {"box":3,"on_air":true,"source":"3","size":1,"x":16.32,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0},
     {"box":4,"on_air":false,"source":"7","size":1,"x":-16,"y":0,"crop_enable":false,"crop_top":0,"crop_bottom":0,"crop_left":0,"crop_right":0}]}},
   "themes":["red","blue"]};
 
@@ -164,13 +180,16 @@ const isNum = (v) => typeof v === "number" && isFinite(v);
 const isInt = (v) => Number.isInteger(v);
 const isStr = (v) => typeof v === "string";
 const round2 = (v) => { const r = Math.round(v * 100) / 100; return Object.is(r, -0) ? 0 : r; };
-const pid = (i) => "p" + String(i + 1).padStart(2, "0");
-const pfile = (i) => "phase_" + (i + 1) + ".json";
+/* Dossier « phaseNN » (ordre des phases) et fichier « phase_xxxxxx.json » propre à chaque phase. */
+const pid = (i) => "phase" + String(i + 1).padStart(2, "0");
+const newPhaseFile = () => { const a = new Uint8Array(3); crypto.getRandomValues(a); return "phase_" + [...a].map((b) => b.toString(16).padStart(2, "0")).join("") + ".json"; };
+const pfile = (i) => gen(P.phases[i]).file;
 const extOf = (n) => { const i = String(n).lastIndexOf("."); return i < 0 ? "" : String(n).slice(i + 1).toLowerCase(); };
 const baseName = (p) => isStr(p) ? p.replace(/\//g, "\\").split("\\").filter(Boolean).pop() || "" : "";
 const natCmp = (a, b) => a.localeCompare(b, "fr", { numeric: true, sensitivity: "base" });
 const fmtSize = (n) => n < 1024 ? n + " o" : n < 1048576 ? (n / 1024).toFixed(0) + " Ko" : (n / 1048576).toFixed(1) + " Mo";
-const dumps = (o) => JSON.stringify(o, null, 2) + "\n";
+/* « _gen » (fichier et texte du prompteur de la phase) reste interne au générateur. */
+const dumps = (o) => JSON.stringify(o, (k, v) => k === "_gen" ? undefined : v, 2) + "\n";
 
 /** Création d'éléments DOM (le texte passe toujours par textContent). */
 function h(tag, attrs, ...kids) {
@@ -369,8 +388,9 @@ function download(blob, name) {
 /* =========================================================================
    MODÈLE : chaque phase est l'objet JSON lui-même (ordre des clés et champs
    inconnus conservés tels quels).
-   P = { name, phases[], prompteurs{nom: texte}, medias{fichier: {upload|from_stream, size}},
-         fixedPaths[], origin, notes[] }
+   P = { name, phases[], medias{fichier: {upload|from_stream, size}}, fixedPaths[], origin, notes[] }
+   Chaque phase porte « _gen » = { file: "phase_xxxxxx.json", text: texte de text.txt },
+   jamais écrit dans le JSON.
    ========================================================================= */
 let P = null, cur = 0, page = "home", dirty = false;
 const sel = { media: null, view: null, box: 0, prompteur: null };
@@ -381,21 +401,70 @@ const mediaOf = (ph) => Array.isArray(ph.media) ? ph.media : [];
 const scenesOf = (ph) => Array.isArray(ph.scenes) ? ph.scenes : [];
 const themesOf = (ph) => Array.isArray(ph.themes) ? ph.themes.filter(isStr) : [];
 const phase = () => P && P.phases[cur];
+function gen(ph) {
+  if (!isObj(ph._gen)) Object.defineProperty(ph, "_gen", { value: {}, enumerable: true, writable: true, configurable: true });
+  const g = ph._gen;
+  if (!isStr(g.file) || !PHASE_RE.test(g.file)) g.file = newPhaseFile();
+  if (!isStr(g.text)) g.text = "";
+  return g;
+}
+const speakerNum = (k) => +k.slice(4);
+/** Ajoute intvN (après le dernier intervenant) et sa vue « intvN_only » si elle manque. */
+function addSpeaker(ph) {
+  const keys = speakerKeys(ph);
+  let n = 1; while (keys.includes("intv" + n)) n++;
+  const used = keys.map((k) => isObj(ph[k]) ? ph[k].box : 0);
+  const box = [1, 2, 3, 4].find((b) => !used.includes(b)) || 1;
+  const sp = { name: "Intervenant " + n, bgccolor: ["336699", "993366", "339966", "996633"][(n - 1) % 4], box };
+  const last = keys.length ? keys[keys.length - 1] : "template";
+  const o = {}; let done = false;
+  for (const [k, v] of Object.entries(ph)) { o[k] = v; if (k === last) { o["intv" + n] = sp; done = true; } }
+  if (!done) o["intv" + n] = sp;
+  for (const k of Object.keys(ph)) delete ph[k];
+  Object.assign(ph, o);
+  const views = viewsOf(ph), only = "intv" + n + "_only";
+  const model = Object.keys(views).find((v) => /^intv\d+_only$/.test(v));
+  if (isObj(ph.views) && !(only in views) && model && isObj(views[model]) && Array.isArray(views[model].boxes)) {
+    const v = clone(views[model]);
+    v.boxes.forEach((b) => { if (isObj(b)) b.on_air = b.box === box; });
+    ph.views[only] = v;
+  }
+  return "intv" + n;
+}
+/**
+ * Règles du nouveau modèle, appliquées après chaque modification :
+ *  - toutes les scènes utilisent le prompteur « text.txt » de leur phase ;
+ *  - le template « run_<N>people_<M>media » suit le nombre d'intervenants et de médias.
+ */
+function normalizePhase(ph) {
+  const g = gen(ph);
+  if (P && isObj(P.prompteurs) && !g.migrated) {      // brouillon de l'ancienne version
+    const n = scenesOf(ph).map((x) => isObj(x) ? x.prompteur : "").find((x) => isStr(x) && x in P.prompteurs);
+    if (n && !g.text) g.text = P.prompteurs[n];
+    g.migrated = true;
+  }
+  for (const sc of scenesOf(ph)) if (isObj(sc)) sc.prompteur = PROMPT_FILE;
+  if (!("template" in ph) || (isStr(ph.template) && (TEMPLATE_RE.test(ph.template) || !ph.template.trim())))
+    ph.template = "run_" + speakerKeys(ph).length + "people_" + Math.min(1, mediaOf(ph).length) + "media";   // 1media = la phase affiche des médias
+}
 
 function newBox(i) { return { box: i + 1, on_air: i === 0, source: "1", size: 1, x: 0, y: 0, crop_enable: false, crop_top: 0, crop_bottom: 0, crop_left: 0, crop_right: 0 }; }
 function newView() { return { transition_rate_ms: 600, transition_easing: "Linear", boxes: [0, 1, 2, 3].map(newBox) }; }
 function newPhase() {
   const ph = clone(REFERENCE);
-  ph.scenes = [{ name: "scène 1", view: Object.keys(ph.views)[0], media: "", theme: ph.themes[0], prompteur: "" }];
+  ph.scenes = [{ name: "scène 1", view: Object.keys(ph.views)[0], media: "", theme: ph.themes[0], prompteur: PROMPT_FILE }];
+  gen(ph);
   return ph;
 }
 function newProject(name) {
-  return { name, phases: [newPhase()], prompteurs: {}, medias: {}, fixedPaths: [], origin: "new", notes: [] };
+  return { name, phases: [newPhase()], medias: {}, fixedPaths: [], origin: "new", notes: [] };
 }
 
 /** Chemins UNC recalculés pour les médias qui suivent la convention. */
 function refreshPaths() {
   if (!P) return;
+  P.phases.forEach(normalizePhase);
+  if (isObj(P.prompteurs)) delete P.prompteurs;
   const fixed = new Set(P.fixedPaths);
   for (const ph of P.phases) for (const m of mediaOf(ph)) {
     if (isObj(m) && isStr(m.path) && m.path && !fixed.has(m.path)) {
@@ -455,7 +524,10 @@ function validatePhase(ph, loc) {
   for (const k of ["media", "scenes", "themes"]) if (k in ph && !Array.isArray(ph[k])) add("error", loc + " › " + k, "doit être une liste [ ].");
   if ("views" in ph && !isObj(ph.views)) add("error", loc + " › views", "doit être un objet { }.");
   if (!isStr(ph.template) || !ph.template.trim()) add("error", loc + " › template", "doit être une chaîne non vide.");
-  else if (ph.template !== DEFAULT_TEMPLATE) add("info", loc + " › template", "« " + ph.template + " » diffère du template de référence « " + DEFAULT_TEMPLATE + " ».");
+  else if (!TEMPLATE_RE.test(ph.template)) add("info", loc + " › template", "« " + ph.template + " » ne suit pas le format run_<N>people_<M>media : il n'est pas mis à jour automatiquement.");
+  const boxes = {};
+  for (const k of speakerKeys(ph)) if (isObj(ph[k]) && isInt(ph[k].box)) { if (boxes[ph[k].box]) add("warning", loc + " › " + k, "même box (" + ph[k].box + ") que " + boxes[ph[k].box] + "."); boxes[ph[k].box] = boxes[ph[k].box] || k; }
+  if (speakerKeys(ph).length > MAX_SPEAKERS) add("warning", loc, "plus de " + MAX_SPEAKERS + " intervenants : la SuperSource n'a que 4 boxes.");
   if (!("intv1" in ph)) add("error", loc + " › intv1", "intervenant principal absent.");
   for (const k of speakerKeys(ph)) {
     const sp = isObj(ph[k]) ? ph[k] : {}, l = loc + " › " + k;
@@ -534,15 +606,12 @@ function validatePhase(ph, loc) {
     if (isStr(s.view) && !(s.view in views)) add("error", sl, "la vue « " + s.view + " » n'existe pas.");
     if (isStr(s.media) && s.media && !mnames.includes(s.media)) add("error", sl, "le média « " + s.media + " » n'existe pas.");
     if (isStr(s.theme) && !themes.includes(s.theme)) add("error", sl, "le thème « " + s.theme + " » n'existe pas.");
-    if (isStr(s.prompteur) && s.prompteur) {
-      if (!s.prompteur.toLowerCase().endsWith(".txt")) add("warning", sl, "le fichier de prompteur devrait être un .txt.");
-      if (P && !(s.prompteur in P.prompteurs)) add("warning", sl, "fichier de prompteur « " + s.prompteur + " » absent du projet.");
-    }
+    if (isStr(s.prompteur) && s.prompteur !== PROMPT_FILE) add("error", sl, "le prompteur doit être « " + PROMPT_FILE + " » (un seul texte par phase).");
     if (isStr(s.view) && isStr(s.media) && s.media && s.view in views && !s.view.includes("media") && s.view.endsWith("_only"))
       add("info", sl, "un média est associé mais la vue « " + s.view + " » semble ne pas en afficher.");
     for (const f of Object.keys(s)) if (!["name", "view", "media", "theme", "prompteur"].includes(f)) add("info", sl, "champ inconnu « " + f + " » conservé.");
   });
-  for (const k of Object.keys(ph)) if (!["template", "media", "scenes", "views", "themes"].includes(k) && !/^intv\d+$/.test(k)) add("info", loc, "champ inconnu « " + k + " » conservé.");
+  for (const k of Object.keys(ph)) if (!["template", "media", "scenes", "views", "themes", "_gen"].includes(k) && !/^intv\d+$/.test(k)) add("info", loc, "champ inconnu « " + k + " » conservé.");
   return out;
 }
 function validateProject() {
@@ -555,7 +624,6 @@ function validateProject() {
     if (PROTECTED.includes(f.toLowerCase())) out.push({ sev: "error", loc: "médias", msg: "« " + f + " » est un nom de fichier d'état réservé." });
     else if (!SAFE_FILE.test(f)) out.push({ sev: "error", loc: "médias", msg: "nom de fichier « " + f + " » refusé (lettres, chiffres, espace, . _ - ( ) uniquement)." });
   }
-  for (const f of Object.keys(P.prompteurs)) if (!f.toLowerCase().endsWith(".txt") || !SAFE_FILE.test(f) || PROTECTED.includes(f.toLowerCase())) out.push({ sev: "error", loc: "prompteur", msg: "nom de fichier invalide : « " + f + " »." });
   P.phases.forEach((ph, i) => out.push(...validatePhase(ph, pid(i))));
   for (const n of P.notes || []) out.push({ sev: n[0], loc: n[1], msg: n[2] });
   return out;
@@ -566,7 +634,7 @@ const countIssues = (list) => list.reduce((a, i) => (a[i.sev]++, a), { error: 0,
    RENDU : BARRE DU HAUT ET NAVIGATION
    ========================================================================= */
 const PAGES = [
-  ["home", "Accueil", "1"], ["phases", "Phases", "2"], ["speaker", "Intervenant", "3"], ["medias", "Médias", "4"],
+  ["home", "Accueil", "1"], ["phases", "Phases", "2"], ["speaker", "Intervenants", "3"], ["medias", "Médias", "4"],
   ["supersource", "SuperSource", "5"], ["scenes", "Scènes", "6"], ["themes", "Thèmes", "7"], ["prompteur", "Prompteur", "8"],
   ["json", "JSON et validation", "9"], ["export", "Exporter", "E"],
 ];
@@ -700,7 +768,7 @@ function pageHome() {
     h("div", { class: "grid2" },
       cfgIn("host", "Adresse du Raspberry Pi (chemins UNC des médias)", (v) => /^[A-Za-z0-9.-]+$/.test(v) ? "" : "Adresse invalide."),
       cfgIn("share_name", "Nom du partage Samba", (v) => /^[A-Za-z0-9 ._$-]+$/.test(v) ? "" : "Nom de partage invalide."),
-      cfgIn("prompteur_dirname", "Dossier des textes du prompteur", (v) => SAFE_NAME.test(v) ? "" : "Lettres, chiffres, « _ » et « - » uniquement.")),
+      cfgIn("prompteur_dirname", "Ancien dossier des textes du prompteur (relu pour reprendre les textes)", (v) => SAFE_NAME.test(v) ? "" : "Lettres, chiffres, « _ » et « - » uniquement.")),
     h("p", { class: "muted", style: "margin-top:8px" }, "Chemin des médias : ", h("span", { class: "mono" }, unc("stream1", "fichier.pdf")), ". L'API PHP contient l'adresse en dur : changer l'adresse ici ne modifie pas l'API."));
 
   return h("div", {},
@@ -722,7 +790,7 @@ function pageHome() {
         h("div", { class: "card" }, h("div", { class: "row", style: "justify-content:space-between" }, h("h2", {}, "Streams existants"), h("button", { class: "small", onclick: refresh }, "Actualiser")), list)),
       h("div", {},
         h("div", { class: "card" }, h("h2", {}, "Nouveau stream"),
-          h("p", { class: "muted" }, "La phase p01 est créée à partir de votre phase_1.json de référence (template, vues, thèmes)."),
+          h("p", { class: "muted" }, "La phase phase01 est créée à partir du modèle de référence : 2 intervenants, vues intv1_only, intv2_only, intv1_intv2 et intv1_media, thèmes red et blue."),
           h("div", { class: "row" }, nameIn, h("button", { class: "primary", onclick: create }, "Créer"))),
         h("div", { class: "card" }, h("h2", {}, "Importer un JSON de phase"),
           h("p", { class: "muted" }, "Un fichier phase_*.json isolé, depuis votre PC."),
@@ -742,7 +810,7 @@ async function readStream(name) {
     let json = files.find((f) => PHASE_RE.test(f)) || null;
     if (!json && files.includes("phase.json")) {
       json = "phase.json";
-      notes.push(["warning", e.name, "seul phase.json est présent : getPhases() ne détecte pas cette phase. Elle sera réexportée en phase_N.json."]);
+      notes.push(["warning", e.name, "seul phase.json est présent : getPhases() ne détecte pas cette phase. Elle sera réexportée en phase_xxxxxx.json."]);
     }
     if (!json) continue;
     if (files.some((f) => PHASE_RE.test(f) && f !== json)) notes.push(["warning", e.name, "plusieurs fichiers de phase ; " + json + " est utilisé (comme getPhases)."]);
@@ -750,33 +818,30 @@ async function readStream(name) {
     let text;
     try { text = strict.decode(await file.arrayBuffer()); }
     catch (err) { notes.push(["warning", e.name, "phase ignorée : " + json + " n'est pas encodé en UTF-8."]); continue; }
-    found.push({ dir: e.name, file: json, text });
+    const t = files.includes(PROMPT_FILE) ? await tryFile(e.handle, PROMPT_FILE) : null;
+    found.push({ dir: e.name, file: json, text, handle: e.handle, prompt: t && t.size <= 1048576 ? decodeText(await t.arrayBuffer()) : null });
   }
   found.sort((a, b) => natCmp(a.dir, b.dir));
-  found.forEach((f, i) => { if (f.dir !== pid(i)) notes.push(["info", f.dir, "sera renumérotée « " + pid(i) + " »."]); });
+  found.forEach((f, i) => { if (f.dir !== pid(i)) notes.push(["warning", f.dir, "sera exportée dans « " + pid(i) + " » (dossiers phaseNN) : resélectionnez la phase dans la régie après l'export."]); });
 
   const medias = [];
   for (const m of await listDir(await tryDir(dir, ["medias"]))) {
     if (m.kind === "file" && !isTempName(m.name)) medias.push({ file: m.name, size: (await m.handle.getFile()).size });
   }
-  const prompteurs = {};
-  for (const t of await listDir(await tryDir(dir, [CFG.prompteur_dirname]))) {
-    if (t.kind !== "file" || extOf(t.name) !== "txt") continue;
-    const f = await t.handle.getFile();
-    if (f.size <= 1048576) prompteurs[t.name] = decodeText(await f.arrayBuffer());
-  }
-  // Textes référencés mais rangés ailleurs (dossier de la phase, racine du stream).
+  // Un seul texte par phase : text.txt du dossier de la phase, sinon le premier texte
+  // référencé par une scène dans l'ancien rangement (<stream>/prompteur/, dossier de la phase, racine).
   for (const f of found) {
+    if (f.prompt !== null) continue;
     let d = null;
     try { d = JSON.parse(f.text.replace(/^\uFEFF/, "")); } catch (e) { continue; }
     for (const s of isObj(d) && Array.isArray(d.scenes) ? d.scenes : []) {
       const n = isObj(s) ? s.prompteur : "";
-      if (!isStr(n) || !n || n in prompteurs || /[\\/]/.test(n)) continue;
-      const file = (await tryFile(await tryDir(pdir, [f.dir]), n)) || (await tryFile(dir, n));
-      if (file && file.size <= 1048576) prompteurs[n] = decodeText(await file.arrayBuffer());
+      if (!isStr(n) || !n || /[\\/]/.test(n)) continue;
+      const file = (await tryFile(await tryDir(dir, [CFG.prompteur_dirname]), n)) || (await tryFile(f.handle, n)) || (await tryFile(dir, n));
+      if (file && file.size <= 1048576) { f.prompt = decodeText(await file.arrayBuffer()); notes.push(["info", f.dir, "texte du prompteur repris de « " + n + " » : il sera exporté en " + PROMPT_FILE + "."]); break; }
     }
   }
-  return { phases: found, medias, prompteurs, notes };
+  return { phases: found, medias, notes };
 }
 
 async function loadStream(name) {
@@ -792,14 +857,17 @@ async function loadStream(name) {
       try {
         const o = JSON.parse(t);
         if (!isObj(o)) throw new Error("le fichier ne contient pas un objet JSON.");
+        delete o._gen;
+        o._gen = { file: PHASE_RE.test(f.file) ? f.file : newPhaseFile(), text: f.prompt === null ? "" : f.prompt.replace(/\r\n?/g, "\n") };
+        if (scenesOf(o).some((x) => isObj(x) && x.prompteur !== PROMPT_FILE)) notes.push(["info", f.dir, "prompteur des scènes ramené à « " + PROMPT_FILE + " » (un seul texte par phase)."]);
         phases.push(o);
       } catch (e) { notes.push(["warning", f.dir, "phase ignorée : JSON invalide (" + e.message + ")."]); }
     }
-    const p = { name, phases, prompteurs: d.prompteurs || {}, medias: {}, fixedPaths: [], origin: "folder", notes };
+    const p = { name, phases, medias: {}, fixedPaths: [], origin: "folder", notes };
     for (const m of d.medias) p.medias[m.file] = { from_stream: name, size: m.size };
     // Chemins qui ne suivent pas la convention : conservés tels quels.
     for (const ph of phases) for (const m of mediaOf(ph)) if (isObj(m) && isStr(m.path) && m.path !== unc(name, baseName(m.path))) p.fixedPaths.push(m.path);
-    if (!phases.length) { p.phases.push(newPhase()); notes.push(["info", "stream", "aucune phase détectée : une phase p01 a été créée."]); }
+    if (!phases.length) { p.phases.push(newPhase()); notes.push(["info", "stream", "aucune phase détectée : une phase phase01 a été créée."]); }
     openProject(p, notes);
     toast("Stream « " + name + " » ouvert (" + phases.length + " phase(s)).", "ok");
   } catch (e) { toast(e.message, "err"); }
@@ -813,11 +881,13 @@ async function importPhaseFile(file, mode) {
   let o;
   try { o = JSON.parse(t); if (!isObj(o)) throw new Error("le fichier ne contient pas un objet JSON de phase."); }
   catch (e) { return toast("JSON invalide : " + e.message, "err"); }
+  delete o._gen;
+  o._gen = { file: PHASE_RE.test(file.name || "") ? file.name : newPhaseFile(), text: "" };
   if (mode === "new") {
     if (!(await leaveOk())) return;
     let name = "stream1";
     for (const m of mediaOf(o)) { const parts = isObj(m) && isStr(m.path) ? m.path.replace(/\//g, "\\").split("\\").filter(Boolean) : []; if (parts.length >= 3 && parts[parts.length - 2].toLowerCase() === "medias") { name = parts[parts.length - 3]; break; } }
-    const p = { name, phases: [o], prompteurs: {}, medias: {}, fixedPaths: [], origin: "json", notes };
+    const p = { name, phases: [o], medias: {}, fixedPaths: [], origin: "json", notes };
     for (const m of mediaOf(o)) if (isObj(m) && isStr(m.path) && m.path !== unc(name, baseName(m.path))) p.fixedPaths.push(m.path);
     openProject(p, notes);
     toast("Phase importée dans le stream « " + name + " ». Importez les fichiers médias dans la page Médias.", "ok");
@@ -826,6 +896,7 @@ async function importPhaseFile(file, mode) {
     P.phases.push(o); cur = P.phases.length - 1; changed(true);
     toast("Phase ajoutée : " + pid(cur), "ok");
   } else {
+    o._gen = Object.assign({}, gen(P.phases[cur]));   // même fichier et même texte
     P.phases[cur] = o; changed(true);
     toast("Phase " + pid(cur) + " remplacée.", "ok");
   }
@@ -857,18 +928,18 @@ function pagePhases() {
   const move = (i, d) => { const j = i + d; if (j < 0 || j >= P.phases.length) return; [P.phases[i], P.phases[j]] = [P.phases[j], P.phases[i]]; if (cur === i) cur = j; else if (cur === j) cur = i; changed(true); };
   return h("div", {},
     h("h1", {}, "Phases"),
-    h("p", { class: "muted" }, "Chaque phase devient phases/pNN/phase_N.json. La phase sélectionnée est celle éditée par les autres pages (liste « Phase » en haut)."),
+    h("p", { class: "muted" }, "Chaque phase devient phases/phaseNN/phase_xxxxxx.json, avec son texte de prompteur phases/phaseNN/text.txt. La phase sélectionnée est celle éditée par les autres pages (liste « Phase » en haut)."),
     h("div", { class: "card" },
-      h("table", {}, h("tr", {}, h("th", {}, "Dossier"), h("th", {}, "Fichier"), h("th", {}, "Intervenant"), h("th", {}, "Médias"), h("th", {}, "Scènes"), h("th", {}, "Vues"), h("th", {})),
+      h("table", {}, h("tr", {}, h("th", {}, "Dossier"), h("th", {}, "Fichier"), h("th", {}, "Intervenants"), h("th", {}, "Médias"), h("th", {}, "Scènes"), h("th", {}, "Vues"), h("th", {})),
         P.phases.map((ph, i) => h("tr", { style: i === cur ? "background:var(--panel2)" : "" },
           h("td", {}, h("b", {}, pid(i))), h("td", { class: "mono" }, pfile(i)),
-          h("td", {}, isObj(ph.intv1) ? String(ph.intv1.name ?? "") : "—"),
+          h("td", {}, speakerKeys(ph).map((k) => isObj(ph[k]) ? String(ph[k].name ?? "") : k).join(", ") || "—"),
           h("td", {}, mediaOf(ph).length), h("td", {}, scenesOf(ph).length), h("td", {}, Object.keys(viewsOf(ph)).length),
           h("td", { style: "text-align:right;white-space:nowrap" },
             i === cur ? h("span", { class: "badge ok" }, "éditée") : h("button", { class: "small", onclick: () => { cur = i; changed(true); } }, "Éditer"), " ",
             h("button", { class: "small", title: "Monter", disabled: i === 0, onclick: () => move(i, -1) }, "↑"), " ",
             h("button", { class: "small", title: "Descendre", disabled: i === P.phases.length - 1, onclick: () => move(i, 1) }, "↓"), " ",
-            h("button", { class: "small", onclick: () => { P.phases.splice(i + 1, 0, clone(ph)); cur = i + 1; changed(true); } }, "Dupliquer"), " ",
+            h("button", { class: "small", onclick: () => { const c = clone(ph); c._gen = { file: newPhaseFile(), text: gen(ph).text }; P.phases.splice(i + 1, 0, c); cur = i + 1; changed(true); } }, "Dupliquer"), " ",
             h("button", { class: "small danger", disabled: P.phases.length === 1, onclick: async () => {
               if (!(await confirmBox("Supprimer " + pid(i) + " ?", "La phase sera retirée du projet. À l'export, son JSON est sauvegardé puis retiré du Raspberry Pi (le dossier et state_view.json restent).", "Supprimer", "danger"))) return;
               P.phases.splice(i, 1); cur = Math.min(cur, P.phases.length - 1); changed(true); } }, "Supprimer"))))),
@@ -880,11 +951,9 @@ function pagePhases() {
 /* =========================================================================
    PAGE : INTERVENANT
    ========================================================================= */
-function pageSpeaker() {
-  const ph = phase();
-  if (!isObj(ph.intv1)) return h("div", {}, h("h1", {}, "Intervenant"), h("div", { class: "card" }, h("p", {}, "Cette phase n'a pas d'intervenant principal (intv1)."),
-    h("button", { class: "primary", onclick: () => { const o = {}; for (const [k, v] of Object.entries(ph)) { o[k] = v; if (k === "template") o.intv1 = { name: "", bgccolor: "336699", box: 1 }; } if (!o.intv1) o.intv1 = { name: "", bgccolor: "336699", box: 1 }; P.phases[cur] = o; changed(true); } }, "Créer intv1")));
-  const sp = ph.intv1;
+function speakerCard(ph, k) {
+  const sp = ph[k];
+  if (!isObj(sp)) return h("div", { class: "card" }, h("p", {}, k + " : valeur non modifiable ici."));
   const hex = h("input", { value: isStr(sp.bgccolor) ? sp.bgccolor : "", maxlength: 7, style: "width:110px", class: "mono" });
   const color = h("input", { type: "color", value: /^[0-9A-Fa-f]{6}$/.test(sp.bgccolor) ? "#" + sp.bgccolor : "#336699" });
   const swatch = h("div", { style: "height:46px;border-radius:8px;display:flex;align-items:center;padding:0 14px;font-weight:600;color:#fff" });
@@ -894,15 +963,28 @@ function pageSpeaker() {
   const nameIn = bindText(sp, "name", { style: "width:100%" });
   nameIn.addEventListener("input", paint);
   paint();
-  const others = speakerKeys(ph).filter((k) => k !== "intv1");
+  return h("div", { class: "card speaker", "data-key": k },
+    h("div", { class: "row", style: "margin-bottom:10px" }, h("h2", { style: "margin:0;flex:1" }, "Intervenant " + speakerNum(k) + " ", h("span", { class: "muted mono" }, "(" + k + ")")),
+      k === "intv1" ? null : h("button", { class: "small danger", onclick: async () => {
+        const views = Object.keys(viewsOf(ph)).filter((v) => v.split("_").includes(k));
+        if (!(await confirmBox("Retirer " + k + " ?", "L'intervenant est retiré de la phase." + (views.length ? " Les vues " + views.join(", ") + " sont conservées : supprimez-les dans SuperSource si besoin." : ""), "Retirer", "danger"))) return;
+        delete ph[k]; changed(true); } }, "Retirer")),
+    h("div", { class: "grid2" }, field("Nom (name)", nameIn),
+      field("Box SuperSource (box)", selectOf(["1", "2", "3", "4"], String(sp.box), (v) => { sp.box = +v; changed(true); }))),
+    h("div", { style: "margin-top:12px" }, field("Couleur (bgccolor, 6 caractères hexadécimaux sans #)", h("div", { class: "row" }, color, hex))),
+    h("div", { style: "margin-top:14px" }, swatch));
+}
+function pageSpeaker() {
+  const ph = phase();
+  const keys = speakerKeys(ph).sort((a, b) => speakerNum(a) - speakerNum(b));
   return h("div", {},
-    h("h1", {}, "Intervenant — " + pid(cur)),
-    h("div", { class: "card", style: "max-width:640px" },
-      h("div", { class: "grid2" }, field("Nom (name)", nameIn),
-        field("Box SuperSource (box)", selectOf(["1", "2", "3", "4"], String(sp.box), (v) => { sp.box = +v; changed(); }))),
-      h("div", { style: "margin-top:12px" }, field("Couleur (bgccolor, 6 caractères hexadécimaux sans #)", h("div", { class: "row" }, color, hex))),
-      h("div", { style: "margin-top:14px" }, swatch)),
-    others.length ? h("p", { class: "muted" }, "Autres intervenants conservés tels quels : " + others.join(", ") + ".") : null);
+    h("h1", {}, "Intervenants — " + pid(cur)),
+    h("p", { class: "muted" }, "Le template (" + String(ph.template) + ") suit le nombre d'intervenants et de médias. Ajouter un intervenant crée aussi sa vue « intvN_only » (copie de intv1_only avec sa box à l'antenne)."),
+    !isObj(ph.intv1) ? h("div", { class: "card" }, h("p", {}, "Cette phase n'a pas d'intervenant principal (intv1).")) : null,
+    h("div", { style: "max-width:720px" }, keys.map((k) => speakerCard(ph, k))),
+    h("div", { class: "row" }, h("button", { class: "primary", disabled: keys.length >= MAX_SPEAKERS, onclick: () => {
+      const k = addSpeaker(ph); changed(true); toast(k + " ajouté.", "ok"); } }, "Ajouter un intervenant"),
+      keys.length >= MAX_SPEAKERS ? h("span", { class: "muted" }, "4 intervenants au maximum (4 boxes SuperSource).") : null));
 }
 
 /* =========================================================================
@@ -1199,11 +1281,11 @@ function pageSuperSource() {
 function pageScenes() {
   const ph = phase();
   if (!Array.isArray(ph.scenes)) ph.scenes = [];
-  const sc = ph.scenes, views = Object.keys(viewsOf(ph)), medias = mediaOf(ph).map((m) => m.name).filter(isStr), themes = themesOf(ph), texts = Object.keys(P.prompteurs).sort(natCmp);
+  const sc = ph.scenes, views = Object.keys(viewsOf(ph)), medias = mediaOf(ph).map((m) => m.name).filter(isStr), themes = themesOf(ph);
   const move = (i, d) => { const j = i + d; if (j < 0 || j >= sc.length) return; [sc[i], sc[j]] = [sc[j], sc[i]]; changed(true); };
   return h("div", {},
     h("h1", {}, "Scènes — " + pid(cur)),
-    h("p", { class: "muted" }, "Chaque scène associe une vue SuperSource, un média (facultatif), un thème et un texte de prompteur (facultatif)."),
+    h("p", { class: "muted" }, "Chaque scène associe une vue SuperSource, un média (facultatif) et un thème. Toutes les scènes utilisent le prompteur de la phase (text.txt, page Prompteur)."),
     h("div", { class: "card" },
       sc.length ? h("table", {}, h("tr", {}, h("th", { style: "width:34px" }, "#"), h("th", {}, "Nom"), h("th", {}, "Vue"), h("th", {}, "Média"), h("th", {}, "Thème"), h("th", {}, "Prompteur"), h("th", {})),
         sc.map((s, i) => isObj(s) ? h("tr", {},
@@ -1212,14 +1294,14 @@ function pageScenes() {
           h("td", {}, selectOf(views, s.view, (x) => { s.view = x; changed(true); })),
           h("td", {}, selectOf(medias, s.media, (x) => { s.media = x; changed(true); }, "— aucun —")),
           h("td", {}, selectOf(themes, s.theme, (x) => { s.theme = x; changed(true); })),
-          h("td", {}, selectOf(texts, s.prompteur, (x) => { s.prompteur = x; changed(true); }, "— aucun —")),
+          h("td", { class: "mono muted" }, PROMPT_FILE),
           h("td", { style: "white-space:nowrap;text-align:right" },
             h("button", { class: "small", disabled: i === 0, onclick: () => move(i, -1) }, "↑"), " ",
             h("button", { class: "small", disabled: i === sc.length - 1, onclick: () => move(i, 1) }, "↓"), " ",
             h("button", { class: "small", onclick: () => { const c = clone(s); c.name = uniqueName(String(s.name) + " (copie)", sc.map((x) => x.name), " "); sc.splice(i + 1, 0, c); changed(true); } }, "Dupliquer"), " ",
             h("button", { class: "small danger", onclick: () => { sc.splice(i, 1); changed(true); } }, "×"))) : h("tr", {}, h("td", { colspan: 7 }, "Scène invalide (non modifiable ici).")))) : h("p", { class: "muted" }, "Aucune scène."),
       h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "primary", onclick: () => {
-        sc.push({ name: uniqueName("scène " + (sc.length + 1), sc.map((x) => x.name)), view: views[0] || "", media: "", theme: themes[0] || "", prompteur: "" }); changed(true); } }, "Ajouter une scène"))));
+        sc.push({ name: uniqueName("scène " + (sc.length + 1), sc.map((x) => x.name)), view: views[0] || "", media: "", theme: themes[0] || "", prompteur: PROMPT_FILE }); changed(true); } }, "Ajouter une scène"))));
 }
 
 /* =========================================================================
@@ -1255,55 +1337,24 @@ function pageThemes() {
    PAGE : PROMPTEUR
    ========================================================================= */
 function pagePrompteur() {
-  const names = Object.keys(P.prompteurs).sort(natCmp);
-  if (!sel.prompteur || !(sel.prompteur in P.prompteurs)) sel.prompteur = names[0] || null;
-  const checkName = (v, old) => { const n = /\.txt$/i.test(v) ? v : v + ".txt"; return !SAFE_FILE.test(n) || PROTECTED.includes(n.toLowerCase()) ? "Lettres, chiffres, espace, . _ - ( ) uniquement." : n !== old && n in P.prompteurs ? "Ce fichier existe déjà." : ""; };
-  const withTxt = (v) => /\.txt$/i.test(v) ? v : v + ".txt";
-  const picker = h("input", { type: "file", multiple: true, accept: ".txt,text/plain", style: "display:none", onchange: async (e) => {
-    for (const f of e.target.files) {
-      let n = sanitizeFile(f.name); if (!/\.txt$/i.test(n)) { toast("« " + f.name + " » n'est pas un .txt.", "err"); continue; }
-      if (n in P.prompteurs) n = uniqueName(n.slice(0, -4), names.map((x) => x.slice(0, -4))) + ".txt";
-      P.prompteurs[n] = decodeText(await f.arrayBuffer()).replace(/\r\n?/g, "\n"); sel.prompteur = n;
-    }
-    changed(true);
+  const ph = phase(), g = gen(ph);
+  const picker = h("input", { type: "file", accept: ".txt,text/plain", style: "display:none", onchange: async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    if (!/\.txt$/i.test(f.name)) return toast("« " + f.name + " » n'est pas un .txt.", "err");
+    if (f.size > 1048576) return toast("Fichier trop volumineux (1 Mo maximum).", "err");
+    if (g.text && !(await confirmBox("Remplacer le texte ?", "Le texte actuel de " + pid(cur) + " sera remplacé (annulable avec Ctrl+Z).", "Remplacer"))) return;
+    g.text = decodeText(await f.arrayBuffer()).replace(/\r\n?/g, "\n"); changed(true);
   } });
-  const ph = phase();
-  let editor = h("div", { class: "card empty" }, "Créez ou importez un texte.");
-  if (sel.prompteur) {
-    const name = sel.prompteur;
-    const ta = h("textarea", { rows: 16, value: P.prompteurs[name], oninput: (e) => { P.prompteurs[name] = e.target.value; changed(); count.textContent = e.target.value.length + " caractère(s)"; } });
-    const count = h("span", { class: "muted" }, P.prompteurs[name].length + " caractère(s)");
-    const usedBy = [];
-    P.phases.forEach((p, i) => scenesOf(p).forEach((s) => { if (s.prompteur === name) usedBy.push(pid(i) + " › " + s.name); }));
-    const sceneNames = scenesOf(ph).map((s) => s.name).filter(isStr);
-    editor = h("div", { class: "card" },
-      h("div", { class: "row", style: "margin-bottom:10px" }, h("h2", { style: "margin:0;flex:1" }, name),
-        h("button", { onclick: async () => {
-          const n = await promptBox("Renommer", "Nom du fichier", name, (v) => checkName(withTxt(v), name));
-          if (!n || withTxt(n) === name) return; const nn = withTxt(n);
-          P.prompteurs[nn] = P.prompteurs[name]; delete P.prompteurs[name];
-          let c = 0; for (const p of P.phases) for (const s of scenesOf(p)) if (s.prompteur === name) { s.prompteur = nn; c++; }
-          sel.prompteur = nn; changed(true); if (c) toast(c + " scène(s) mise(s) à jour."); } }, "Renommer…"),
-        h("button", { class: "danger", onclick: async () => {
-          if (!(await confirmBox("Supprimer « " + name + " » ?", (usedBy.length ? usedBy.length + " scène(s) l'utilisent et seront signalées. " : "") + "Le fichier déjà présent sur le Raspberry Pi n'est pas supprimé.", "Supprimer", "danger"))) return;
-          delete P.prompteurs[name]; sel.prompteur = null; changed(true); } }, "Supprimer")),
-      ta, h("div", { class: "row", style: "margin-top:6px" }, count, h("span", { class: "muted" }, "· Chaque ligne est séparée par « • » dans le bandeau.")),
-      h("div", { class: "row", style: "margin-top:14px" },
-        h("span", { class: "muted" }, "Associer à la scène de " + pid(cur) + " :"),
-        selectOf(sceneNames, "", (x) => { const s = scenesOf(ph).find((y) => y.name === x); if (s) { s.prompteur = name; changed(true); toast("Scène « " + x + " » associée."); } }, "— choisir —")),
-      h("p", { class: "muted", style: "margin-top:8px" }, usedBy.length ? "Utilisé par : " + usedBy.join(", ") : "Utilisé par aucune scène."));
-  }
+  const count = h("span", { class: "muted" }, g.text.length + " caractère(s)");
+  const ta = h("textarea", { rows: 18, value: g.text, placeholder: "Texte affiché par le prompteur pendant cette phase…",
+    oninput: (e) => { g.text = e.target.value; changed(); count.textContent = e.target.value.length + " caractère(s)"; } });
   return h("div", {},
-    h("h1", {}, "Prompteur"),
-    h("p", { class: "muted" }, "Textes exportés dans <stream>/" + CFG.prompteur_dirname + "/ (UTF-8). Ils sont partagés par toutes les phases du stream."),
-    h("div", { class: "split" },
-      h("div", {}, h("div", { class: "card" }, h("div", { class: "row" },
-        h("button", { class: "primary", onclick: async () => {
-          const n = await promptBox("Nouveau texte", "Nom du fichier", uniqueName("texte", names.map((x) => x.slice(0, -4))) + ".txt", (v) => checkName(withTxt(v)));
-          if (!n) return; P.prompteurs[withTxt(n)] = ""; sel.prompteur = withTxt(n); changed(true); } }, "Nouveau"),
-        picker, h("button", { onclick: () => picker.click() }, "Importer .txt…"))),
-        h("div", { class: "list" }, names.map((n) => h("div", { class: "item" + (n === sel.prompteur ? " on" : ""), onclick: () => { sel.prompteur = n; renderAll(); } }, h("span", { class: "t mono" }, n))))),
-      editor));
+    h("h1", {}, "Prompteur — " + pid(cur)),
+    h("p", { class: "muted" }, "Un seul texte par phase, exporté dans <stream>/phases/" + pid(cur) + "/" + PROMPT_FILE + " (UTF-8). Toutes les scènes de la phase l'utilisent."),
+    h("div", { class: "card" },
+      h("div", { class: "row", style: "margin-bottom:10px" }, h("h2", { class: "mono", style: "margin:0;flex:1" }, pid(cur) + "/" + PROMPT_FILE),
+        picker, h("button", { onclick: () => picker.click() }, "Importer un .txt…")),
+      ta, h("div", { class: "row", style: "margin-top:6px" }, count, h("span", { class: "muted" }, "· Chaque ligne est séparée par « • » dans le bandeau."))));
 }
 
 /* =========================================================================
@@ -1445,6 +1496,7 @@ async function exportToFolder(dry) {
     const id = pid(i), fname = pfile(i), text = dumps(P.phases[i]);
     wanted.add(id);
     await w.writeText(["phases", id, fname], text);
+    await w.writeText(["phases", id, PROMPT_FILE], gen(P.phases[i]).text);
     const keep = [fname.toLowerCase()];
     if (exportOpts.legacy_phase_json) { await w.writeText(["phases", id, "phase.json"], text); keep.push("phase.json"); }
     // Autres phase_*.json : getPhases() prendrait le premier par ordre alphabétique.
@@ -1473,7 +1525,12 @@ async function exportToFolder(dry) {
   }
   const extra = (await listDir(await w.dir(["medias"]))).filter((e) => e.kind === "file" && !refs.includes(e.name) && !isTempName(e.name)).map((e) => e.name);
   if (extra.length) w.warnings.push("Fichiers présents dans medias/ mais non référencés (ils restent accessibles via media_get_next) : " + extra.join(", "));
-  for (const n of Object.keys(P.prompteurs).sort()) await w.writeText([CFG.prompteur_dirname, n], P.prompteurs[n]);
+  // Le prompteur lit <stream>/prompteur/ AVANT le dossier de la phase : un ancien text.txt
+  // partagé y masquerait le texte de chaque phase. Il est sauvegardé puis retiré.
+  if (await w.read([CFG.prompteur_dirname, PROMPT_FILE])) {
+    await w.remove([CFG.prompteur_dirname, PROMPT_FILE]);
+    w.warnings.push("Ancien " + CFG.prompteur_dirname + "/" + PROMPT_FILE + " sauvegardé puis retiré : il aurait remplacé le texte de chaque phase.");
+  }
   await w.prune(+CFG.backup_keep || 30);
   return { dry_run: dry, stream: P.name, written: w.written, unchanged: w.unchanged, backed_up: w.backed_up, removed: w.removed,
     warnings: w.warnings, backup_dir: w.backed_up.length ? BACKUP_DIR + "/" + w.stamp : "", compat: dry ? null : await compatCheck(P.name) };
@@ -1510,13 +1567,13 @@ async function exportZip() {
   const files = [], missing = [];
   P.phases.forEach((ph, i) => {
     files.push({ path: P.name + "/phases/" + pid(i) + "/" + pfile(i), data: dumps(ph) });
+    files.push({ path: P.name + "/phases/" + pid(i) + "/" + PROMPT_FILE, data: gen(ph).text });
     if (exportOpts.legacy_phase_json) files.push({ path: P.name + "/phases/" + pid(i) + "/phase.json", data: dumps(ph) });
   });
   for (const f of [...referencedFiles()].sort()) {
     const b = await mediaBlob(f);
     if (b) files.push({ path: P.name + "/medias/" + f, data: b }); else missing.push(f);
   }
-  for (const n of Object.keys(P.prompteurs).sort()) files.push({ path: P.name + "/" + CFG.prompteur_dirname + "/" + n, data: P.prompteurs[n] });
   try {
     download(await makeZip(files), P.name + ".zip");
     toast("Archive « " + P.name + ".zip » créée (" + files.length + " fichier(s))." + (missing.length ? " Médias non inclus (non disponibles dans ce navigateur) : " + missing.join(", ") + "." : ""), missing.length ? "" : "ok");
@@ -1572,7 +1629,7 @@ function pageExport() {
         h("button", { class: "primary", onclick: () => runExport(false), disabled: !!c.error || !canFolder }, "Exporter"))),
     lastReport && lastReport.stream === P.name ? reportView(lastReport) : null,
     h("div", { class: "card" }, h("h2", {}, "En archive .zip"),
-      h("p", { class: "muted" }, "Télécharge " + P.name + ".zip (phases, médias disponibles, textes du prompteur), à décompresser dans \\\\" + CFG.host + "\\" + CFG.share_name + ". Attention : la décompression remplace les fichiers sans sauvegarde et ne retire pas les phases supprimées."),
+      h("p", { class: "muted" }, "Télécharge " + P.name + ".zip (phases avec leur text.txt, médias disponibles), à décompresser dans \\\\" + CFG.host + "\\" + CFG.share_name + ". Attention : la décompression remplace les fichiers sans sauvegarde et ne retire pas les phases supprimées."),
       h("button", { onclick: exportZip, disabled: !!c.error }, "Télécharger " + P.name + ".zip")),
     h("div", { class: "card" }, h("h2", {}, "Garanties de l'export dans le dossier"),
       h("ul", { class: "muted", style: "margin:0;padding-left:18px" },

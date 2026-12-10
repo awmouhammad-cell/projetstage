@@ -15,6 +15,30 @@ Utilisez **Google Chrome** ou **Microsoft Edge** : ce sont eux qui permettent d'
 dans un dossier. Avec un autre navigateur, tout fonctionne sauf l'export dans le dossier ;
 l'export en `.zip` reste possible.
 
+## Organisation des fichiers (nouveau modèle)
+
+```
+Stream/<stream>/
+├── medias/                       fichiers des médias
+└── phases/
+    ├── phase01/
+    │   ├── phase_d51efc.json     JSON de la phase (« phase_ » + 6 caractères)
+    │   └── text.txt              texte du prompteur de la phase
+    └── phase02/ …
+```
+
+- **Dossiers `phaseNN`** numérotés dans l'ordre des phases (`phase01`, `phase02`…).
+- **Fichier `phase_xxxxxx.json`** : nom conservé pour une phase existante, nom aléatoire pour une nouvelle phase.
+- **Un seul prompteur par phase** : `text.txt`, à côté du JSON. Toutes les scènes ont `"prompteur": "text.txt"`.
+- **Modèle de référence** : 2 intervenants, vues `intv1_only`, `intv2_only`, `intv1_intv2`, `intv1_media`, thèmes `red` et `blue`.
+  Jusqu'à 4 intervenants (`intv1` à `intv4`).
+- **`template`** : `run_<N>people_<M>media` est recalculé automatiquement (N = nombre d'intervenants,
+  M = 1 si la phase a au moins un média, sinon 0). Un template d'un autre format n'est pas modifié.
+- **Ancien rangement** (`p01/phase_1.json`, textes dans `<stream>/prompteur/`) : à l'ouverture, les phases
+  passent en `phaseNN` et le texte de la première scène qui en a un devient le `text.txt` de la phase. À l'export,
+  l'ancien JSON est sauvegardé puis retiré, et un ancien `<stream>/prompteur/text.txt` aussi (le prompteur le lirait
+  avant celui de la phase). Pensez à resélectionner la phase dans la régie : son dossier a changé de nom.
+
 ## Connecter le dossier des streams
 
 1. Accueil → **Choisir le dossier Stream…**
@@ -35,14 +59,14 @@ L'écriture passe par le partage Samba, avec **vos** droits Windows, exactement 
 
 | Rubrique | Ce qu'on y fait |
 |---|---|
-| **Accueil** | Connecter le dossier Stream, ouvrir un stream, créer un stream, importer un `phase_*.json`, reprendre le brouillon, paramètres (IP, partage, dossier du prompteur) |
+| **Accueil** | Connecter le dossier Stream, ouvrir un stream, créer un stream, importer un `phase_*.json`, reprendre le brouillon, paramètres (IP, partage, ancien dossier du prompteur) |
 | **Phases** | Ajouter, dupliquer, réordonner ou supprimer des phases |
-| **Intervenant** | Nom, couleur (`bgccolor`), box |
+| **Intervenants** | `intv1` à `intv4` : nom, couleur (`bgccolor`), box. Ajouter un intervenant crée sa vue `intvN_only` |
 | **Médias** | Importer des fichiers (glisser-déposer), avec aperçu image / PDF / vidéo / texte ; légende, page, `focus_top` |
 | **SuperSource** | Déplacer et redimensionner les 4 boxes à la souris, ou saisir les valeurs exactes ; crop, grille et magnétisme |
-| **Scènes** | Choisir vue, média, thème et prompteur dans des listes |
+| **Scènes** | Choisir vue, média et thème dans des listes (prompteur : toujours `text.txt`) |
 | **Thèmes** | Ajouter, renommer ou supprimer des thèmes ; les scènes sont mises à jour |
-| **Prompteur** | Écrire ou importer des `.txt` et les associer à une scène |
+| **Prompteur** | Le texte de la phase (un seul par phase), écrit ou importé d'un `.txt` |
 | **JSON et validation** | Aperçu coloré, copie et téléchargement de la phase, liste des erreurs |
 | **Exporter** | Analyse (simulation), export dans le dossier avec rapport, ou téléchargement `.zip` |
 

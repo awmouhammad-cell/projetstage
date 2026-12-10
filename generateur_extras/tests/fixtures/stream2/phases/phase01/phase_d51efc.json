@@ -1,0 +1,18 @@
+{
+  "template": "run_2people_1media",
+  "intv1": {"name": "Sophie", "bgccolor": "336699", "box": 1},
+  "intv2": {"name": "Marc", "bgccolor": "993366", "box": 2},
+  "media": [{"name": "pdf1_stream2", "path": "\\\\10.1.1.94\\Stream\\stream2\\medias\\pdf1.pdf", "legend": "Données complémentaires", "page": 1, "focus_top": [100, 20, 400, 250]}],
+  "scenes": [
+    {"name": "Analyse approfondie", "view": "intv1_media", "media": "pdf1_stream2", "theme": "red", "prompteur": "text.txt"},
+    {"name": "Échange Sophie Marc", "view": "intv1_intv2", "media": "", "theme": "red", "prompteur": "text.txt"},
+    {"name": "Point Sophie", "view": "intv1_only", "media": "", "theme": "blue", "prompteur": "text.txt"}
+  ],
+  "views": {
+    "intv1_only": {"transition_rate_ms": 500, "transition_easing": "Linear", "boxes": [{"box": 1, "on_air": true, "source": "3", "size": 1, "x": 16, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 2, "on_air": false, "source": "3", "size": 1, "x": -16, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 3, "on_air": false, "source": "3", "size": 1, "x": 0, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 4, "on_air": false, "source": "7", "size": 1, "x": -16, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}]},
+    "intv2_only": {"transition_rate_ms": 500, "transition_easing": "Linear", "boxes": [{"box": 1, "on_air": false, "source": "3", "size": 1, "x": 16, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 2, "on_air": true, "source": "3", "size": 1, "x": -16, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 3, "on_air": false, "source": "3", "size": 1, "x": 0, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 4, "on_air": false, "source": "7", "size": 1, "x": 0, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}]},
+    "intv1_intv2": {"transition_rate_ms": 500, "transition_easing": "Linear", "boxes": [{"box": 1, "on_air": true, "source": "3", "size": 1, "x": 16, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 2, "on_air": true, "source": "3", "size": 1, "x": -16, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 3, "on_air": false, "source": "3", "size": 1, "x": 0, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 4, "on_air": false, "source": "7", "size": 1, "x": 0, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}]},
+    "intv1_media": {"transition_rate_ms": 500, "transition_easing": "Linear", "boxes": [{"box": 1, "on_air": true, "source": "3", "size": 1, "x": 16, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 2, "on_air": false, "source": "3", "size": 1, "x": -16, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 3, "on_air": true, "source": "3", "size": 1, "x": 16.32, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}, {"box": 4, "on_air": false, "source": "7", "size": 1, "x": -16, "y": 0, "crop_enable": false, "crop_top": 0, "crop_bottom": 0, "crop_left": 0, "crop_right": 0}]}
+  },
+  "themes": ["red", "blue"]
+}
